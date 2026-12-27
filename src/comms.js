@@ -28,7 +28,7 @@ async function decode(text,key){
 export function comms({profile,modes,names,privateChat,join,manage,canJoin}){
   const box=el('dialog','','sheet');box.id='comms'
   box.innerHTML=`<button class="icon x" aria-label="Close chat"><svg><use href="#close"/></svg></button>
-    <div class="talkTabs"><button data-ch="world">World</button><button data-ch="clan">Clan</button><button data-ch="direct">Private</button></div>
+    <div class="talkTabs"><button data-ch="world">World</button><button data-ch="clan">Clan</button><button data-ch="direct">Private + voice</button></div>
     <div class="chatInfo"><span></span><button class="smallBtn silence">Mute</button></div>
     <div class="publicLog" aria-live="polite"></div>
     <form autocomplete="off"><input maxlength="180" enterkeyhint="send" aria-label="Message"><button>Send</button></form>

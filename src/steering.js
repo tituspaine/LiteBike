@@ -1,3 +1,5 @@
+import {bearing,wrap} from "./heading.js"
+
 // Touch the wings for a zero-wait turn. Starting a gesture in the middle
 // reserves it for swiping, so a boost never makes a second steering input.
 export function bindSteering(surface,{enabled,swipeAnywhere,act,closePings,width=()=>innerWidth}){
@@ -39,75 +41,103 @@ export function bindSteering(surface,{enabled,swipeAnywhere,act,closePings,width
   return ()=>{points.clear();lastTap=null}
 }
 
-// Touch controls float under the fingers. The two pointer captures are
-// independent, so releasing the gun never interrupts an arc (or vice versa).
+// Each thumb owns its pointer until release, including a drag across the
+// midline. Start on a printed pad or place a floating stick anywhere else.
 export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,input,aimAt,stick,
-  width=()=>innerWidth,clock=()=>performance.now()}){
+  pads=()=>null,width=()=>innerWidth,clock=()=>performance.now(),timers=globalThis}){
   const gestures={}
   const clearGestures=bindSteering(gestures,{enabled:()=>true,swipeAnywhere:()=>true,act,closePings:()=>false,width})
   const held=new Set()
-  let drive,gun,sent=0,lastAt=-Infinity,sight=null
-  function send(value,now){
-    const n=Math.round(value*20)/20
-    if(n===sent||n!==0&&sent!==0&&now-lastAt<43)return
-    if(input('steer',n)){sent=n;lastAt=now}
+  let drive,gun,lastKind='steer',lastValue=0,lastAt=-Infinity,sight=null
+  // A held trigger must still be sampled if the browser skips paints.
+  // Run only during a hold. The regular frame path wins when it is fresh,
+  // and Game.input still enforces cooldowns and pending acknowledgements.
+  let timer=null,lastSample=-Infinity
+  function releaseTimer(){
+    if(timer!==null)timers.clearInterval(timer)
+    timer=null
+  }
+  function watchTrigger(){
+    if(timer!==null)return
+    timer=timers.setInterval(()=>{
+      const now=clock()
+      if(now-lastSample>=28)update(now)
+    },32)
+  }
+  function send(kind,value,now){
+    if(kind===lastKind&&value===lastValue)return
+    const neutral=kind==='steer'&&value===0
+    if(!neutral&&kind===lastKind&&now-lastAt<44&&!(kind==='steer'&&lastValue===0))return
+    if(input(kind,value)){lastKind=kind;lastValue=value;lastAt=now}
+  }
+  function place(p,x,y){
+    const dx=x-p.cx,dy=y-p.cy,d=Math.hypot(dx,dy)
+    const limit=39/Math.max(39,d)
+    p.x=x;p.y=y
+    const live=d>=(p.angle==null?7:4)
+    p.angle=live?bearing(dx,dy):null
+    if(live)p.moved=true
+    stick(p===drive?'steering':'aiming',p.cx,p.cy,live?dx*limit:0,live?dy*limit:0)
+  }
+  function shoot(p,now,released=false){
+    // Defer a centre press by a few frames so a deliberate drag sends its
+    // first round down the stick, never a stray forward round on touch-down.
+    if(!p.active&&!released&&p.angle==null&&now-p.at<58)return
+    p.active=true
+    const a=(p.mouse||(!p.onBase&&!p.moved))?aimAt(p.x,p.y):
+      p.angle==null?null:aimAt(null,null,p.angle)
+    sight=a??'forward'
+    if(a==null)input('fire')
+    else input('aim',a)
   }
   function update(now=clock()){
     if(!enabled()){
-      if(drive||gun||held.size||sent)clear()
+      if(timer!==null||drive||gun||held.size||lastKind!=='steer'||lastValue)clear()
       return
     }
+    lastSample=now
+    if(gun||held.has('KeyE'))watchTrigger()
+    else releaseTimer()
     const keys=Number(held.has('KeyD'))-Number(held.has('KeyA'))
-    send(keys||drive?.rate||0,now)
+    if(!keys&&drive?.angle!=null){
+      // Anchor north at grab time so the chase camera can't feed its own
+      // rotation back into the stick. Holding east settles at one heading.
+      const value=Math.round(wrap(drive.north+drive.angle)*500)%2000/500
+      send('heading',value,now)
+    }else send('steer',keys,now)
     sight=null
-    if(gun?.active){
-      const bearing=gun.mouse?aimAt(gun.x,gun.y):gun.angle==null?null:aimAt(null,null,gun.angle)
-      sight=bearing??'forward'
-      if(bearing==null)input('fire')
-      else input('aim',bearing)
-    }else if(held.has('KeyE')){
-      sight='forward'
-      input('fire')
-    }
+    if(gun)shoot(gun,now)
+    else if(held.has('KeyE')){sight='forward';input('fire')}
   }
   function down(e,button=false){
     if(e.button>0||!enabled()||closePings())return
-    const x=e.clientX,y=e.clientY,r=x/width(),mouse=e.pointerType==='mouse'&&!button
+    const x=e.clientX,y=e.clientY,mouse=e.pointerType==='mouse'&&!button
+    const left=!button&&!mouse&&x<width()*.5
     const el=button?fire:surface
-    const p={id:e.pointerId,x,y,startX:x,startY:y,mouse,at:clock()}
-    if(button||mouse||!swipeAnywhere()&&r>2/3){
-      if(gun)return
-      gun=p;gun.active=button||mouse
+    if(e.pointerType==='touch'||button)e.preventDefault?.()
+    if(left&&swipeAnywhere()){
+      gestures.onpointerdown(e)
+    }else{
+      if(left?drive:gun)return
+      const base=!mouse&&!button&&pads(left)
+      const onBase=button||!!(base&&Math.hypot(x-base.x,y-base.y)<=base.r+6)
+      const p={id:e.pointerId,x,y,mouse,at:clock(),active:button||mouse,
+        cx:onBase&&base?base.x:x,cy:onBase&&base?base.y:y,onBase,angle:null}
+      if(left){
+        p.north=aimAt(null,null,0)??0
+        drive=p
+      }else gun=p
+      if(!mouse)place(p,x,y)
       update()
-    }else if(!swipeAnywhere()&&r<1/3){
-      if(drive)return
-      drive=p
-    }else gestures.onpointerdown(e)
+    }
     try{el.setPointerCapture(e.pointerId)}catch{}
-    if(button)e.preventDefault()
   }
   function move(e){
     if(!enabled())return
     const p=drive?.id===e.pointerId?drive:gun?.id===e.pointerId?gun:null
     if(!p){gestures.onpointermove(e);return}
-    p.x=e.clientX;p.y=e.clientY
-    const x=p.x-p.startX,y=p.y-p.startY,d=Math.hypot(x,y)
-    if(p.mouse)return
-    if(!p.moved&&d<(p===drive?5:7))return
-    p.moved=true
-    if(p===drive){
-      // A fine center range for tracing a curve and a fast outer edge
-      // for evasive turns. Allow the neutral point to follow a long drag.
-      if(Math.abs(x)>60)p.startX=p.x-60*Math.sign(x)
-      const travel=Math.min(1,Math.max(0,(Math.abs(x)-2.5)/42))
-      p.rate=Math.sign(x)*travel*(.62+.38*travel)
-      stick('steering',p.startX,p.startY,p.rate*39,0)
-    }else{
-      p.active=true
-      p.angle=d<6?null:Math.atan2(x,-y)*2/Math.PI
-      const scale=39/Math.max(d,39)
-      stick('aiming',p.startX,p.startY,x*scale,y*scale)
-    }
+    if(p.mouse){p.x=e.clientX;p.y=e.clientY;return}
+    place(p,e.clientX,e.clientY)
     update()
   }
   function end(e){
@@ -120,15 +150,20 @@ export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,in
     }
     const left=p===drive
     if(left)drive=null
-    else gun=null
+    else{
+      if(up&&!p.active){
+        place(p,e.clientX,e.clientY)
+        shoot(p,clock(),true)
+      }
+      gun=null
+    }
     stick(left?'steering':'aiming')
-    if(up&&!p.moved&&!p.active&&clock()-p.at<440)act(left?'left':'right')
     update()
   }
   function clear(){
-    clearGestures();held.clear();drive=gun=sight=null
-    if(sent)input('steer',0)
-    sent=0;lastAt=-Infinity
+    releaseTimer();clearGestures();held.clear();drive=gun=sight=null
+    if(lastKind!=='steer'||lastValue)input('steer',0)
+    lastKind='steer';lastValue=0;lastAt=-Infinity
     stick('steering');stick('aiming')
   }
   for(const el of [surface,fire]){
@@ -144,4 +179,26 @@ export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,in
     update()
     return true
   }}
+}
+
+// Safari can synthesize a page gesture even when two fingers land on
+// different canvases or controls. Only take ownership of the game surface.
+export function guardGestures(doc,surface,hud,playing){
+  const stop=e=>{if(e.cancelable)e.preventDefault()}
+  const options={capture:true,passive:false}
+  for(const type of ['gesturestart','gesturechange','gestureend']){
+    doc.addEventListener(type,e=>{
+      if(playing()||surface.contains(e.target))stop(e)
+    },options)
+  }
+  for(const type of ['touchstart','touchmove']){
+    doc.addEventListener(type,e=>{
+      if(e.touches.length<2)return
+      if(playing()&&(surface.contains(e.target)||hud.contains(e.target)))stop(e)
+      else if(surface.contains(e.target))stop(e)
+    },options)
+  }
+  surface.addEventListener('touchend',e=>{if(playing())stop(e)},options)
+  surface.addEventListener('dblclick',e=>{if(playing())stop(e)},options)
+  surface.addEventListener('contextmenu',e=>{if(playing())stop(e)})
 }

@@ -19,19 +19,27 @@ Swipe across the lobby bike to rotate it. Drag up or down to adjust elevation. T
 
 | Action | Phone or tablet | Desktop |
 | --- | --- | --- |
-| Free steering | Drag horizontally on the left, then lift to keep that heading | Hold A or D |
-| Turn 90° | Tap either outer third or swipe across the middle | Arrow keys |
-| Boost | Swipe up in the middle or tap the boost meter | Space or left Shift |
-| Aim and shoot | Drag on the right, or drag the crosshair | Point and hold the mouse button |
-| Forward fire | Hold the crosshair or double-tap the middle | Hold E |
-| Barrier | Swipe down in the middle or tap the wall | R |
+| Free steering | Point the left stick, then release to keep the current heading | Hold A or D |
+| Turn 90° | Swipe left or right on the left half in Swipes mode | Arrow keys |
+| Boost | Tap the lightning bolt | Space or left Shift |
+| Aim and shoot | Drag the right stick to fire continuously, or tap a point on the right half outside the stick | Point and hold the mouse button |
+| Forward fire | Hold the center of the right stick | Hold E |
+| Barrier | Tap the wall | R |
 | Camera | Camera button | C |
 | Chat, friends and voice | Chat button | F |
 | Quick chat | Speech bolt | Q |
 | Mute | Speaker | M |
 | Menu | Three bars | Esc |
 
-Use both thumbs together. Your left thumb controls how tightly you turn. The right controls your firing direction. Drag up to shoot ahead in chase view, down to shoot behind. In tactical view, up aims north. **Swipe anywhere** in Settings enables classic swipe controls. Drag the fire button for free aim in either setting. The boost meter is at the lower left. You can hide rider names to keep the horizon clear.
+Both sticks work at the same time. The bike keeps moving. When you grab the left stick, its top points along the current view. Hold it to settle on a heading without spinning as the camera turns. Drag the right stick up to shoot ahead in chase view, down to fire behind you or sideways to fire across the track. In tactical view, up aims north. The minimap shows your firing direction. Switch to **Controls · Swipes** in Settings to swipe on the left while keeping free aim on the right.
+
+White circles and a white glow identify teammates. Red diamonds and a red glow mark opponents. The paint and trail colors still identify individual riders. In solo matches every other rider is an opponent.
+
+## Audio
+
+Music starts after the first interaction. **Settings** and the in-game menu have separate sliders for the lobby and battle themes. The levels are saved with the local rider profile. Set either to zero to silence that track while keeping sound effects. Music gets quieter with the microphone or incoming voice enabled and returns to its usual level when voice is off. The speaker button mutes the game and releases the mic. Turning game audio back on leaves the mic off until you enable it again.
+
+## Graphics and performance
 
 **Graphics** starts in Auto, which adjusts resolution as you ride. Try Performance for a lower graphics load or Detail for a sharper picture. The in-game menu shows the measured frame rate, frame interval at the 95th percentile, render size, connection details and build number.
 

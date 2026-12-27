@@ -1,7 +1,7 @@
 import { gun,choice,BLOCK_TIME,BLOCK_RECHARGE } from './combat.js'
 import { World, byScore, modeOf, MODES, HEAT, MIN_SIZE, cleanColor, cleanName, cleanStyle, cleanModel, cleanSide, tune, tier, byRating } from './sim.js'
 
-import {dx,dz,turnRate,wrap} from './heading.js'
+import {dx,dz,turnRate,wrap,seekDelta} from './heading.js'
 import { obstaclesFor } from './prematch.js'
 
 const now = () => performance.now()
@@ -119,6 +119,7 @@ export class View {
       p.fireReady=row[offset+3] || 0
       p.blockReady=row[offset+4] || 0
       p.steer=row[offset+7]||0
+      p.heading=row[offset+8]??null
       if (id===this.id && this.pending.length) {
         // The server can accept steering and shooting while a boost or
         // snap turn waits in its queue. Retire each stream independently.
@@ -202,24 +203,25 @@ export class View {
         p.x=p.ax;p.z=p.az;p.dir=p.ad;p.speed=p.shield=p.boost=p.charge=0
         continue
       }
-      let steer=p.steer, from=p.at
+      let steer=p.steer, heading=p.heading, from=p.at
       let x=p.ax, z=p.az, dir=p.ad, boost=p.boostEnd, ready=p.ready
       let x0=p.x0,z0=p.z0,t0=p.t0
       const advance=until=>{
         // Match the server's turn-before-move integration. Fractional
         // render ticks move along that same one-metre chord. Never loop
         // over an entire straight if a network anchor is several seconds old.
-        if(!steer || until<=from){
+        if((!steer&&heading==null) || until<=from){
           const travel=until-from+Math.min(until,boost)-Math.min(from,boost)
           x+=dx(dir)*travel;z+=dz(dir)*travel
         }else{
-          const rate=turnRate(this.hz)*steer
           while(from<until){
+            const rate=heading==null?turnRate(this.hz)*steer:seekDelta(dir,heading,this.hz)
             const u=Math.min(1,until-from)
             const distance=u*(from<boost?2:1)
             const next=wrap(Math.round((dir+rate)*1e6)/1e6)
             x+=dx(next)*distance;z+=dz(next)*distance
             dir=u===1?next:wrap(dir+rate*u)
+            if(heading!=null)steer=dir===heading?0:rate/turnRate(this.hz)
             from+=u
           }
         }
@@ -227,7 +229,7 @@ export class View {
       }
       if (p===me) {
         for (const k of this.pending) {
-          if (k.action>=3 && k.action!==5) continue
+          if (k.action>=3 && k.action!==5 && k.action!==7) continue
           const turn = Math.max(from, Math.min(clock,k.tick))
           advance(turn)
           if (k.action===2) {
@@ -235,8 +237,12 @@ export class View {
           }else{
             this.segment(p.id,p.color,t0,turn,x0,z0,x,z,clock)
             x0=x;z0=z;t0=Math.max(turn,p.shieldEnd)
-            if(k.action===5)steer=k.value
-            else dir=wrap(dir+k.action)
+            if(k.action===5){steer=k.value;heading=null}
+            else if(k.action===7){heading=k.value;steer=seekDelta(dir,heading,this.hz)/turnRate(this.hz)}
+            else{
+              if(heading!=null){heading=null;steer=0}
+              dir=wrap(dir+k.action)
+            }
           }
         }
       }
@@ -448,16 +454,16 @@ export class Game {
     return true
   }
   input(kind,value) {
-    const lane=kind==='steer'?1:kind==='aim'?2:0
-    const a=lane===1?5:lane===2?6:actions[kind],t=now()
+    const lane=kind==='steer'||kind==='heading'?1:kind==='aim'?2:0
+    const a=kind==='heading'?7:lane===1?5:lane===2?6:actions[kind],t=now()
     if(lane && !Number.isFinite(value))return false
-    if(lane===1)value=Math.max(-100,Math.min(100,Math.round(value*100)))/100
-    if(lane===2)value=(Math.round(wrap(value)*1000)%4000)/1000
+    if(a===5)value=Math.max(-100,Math.min(100,Math.round(value*100)))/100
+    if(a===6||a===7)value=(Math.round(wrap(value)*1000)%4000)/1000
     if (this.local && !this.closed) this.advancePractice(t)
     if (this.view.pregame || this.view.result || this.view.rows.get(this.view.id)?.dead) return false
     if (!a || this.closed || !this.view.id || (!lane && this.view.pending.filter(k=>!k.lane).length>=4)) return false
-    if (a===5) {
-      if(this.view.pending.filter(k=>k.lane===1).length>=12 && value!==0)return false
+    if (lane===1) {
+      if(this.view.pending.filter(k=>k.lane===1).length>=12 && !(a===5&&value===0))return false
     } else if (a>=3) {
       const me=this.view.rows.get(this.view.id)
       if (!me || this.view.time(t)<Math.max(me.shieldEnd,a===4?me.blockReady:me.fireReady)) return false
@@ -473,7 +479,7 @@ export class Game {
     if (this.local) {
       if (!this.local.command(this.localP,lane?[a,value]:a,this.seq)) return false
     } else if (this.status==='live' && this.ws?.readyState===1) {
-      this.ws.send(lane?(lane===1?'A':'G')+this.seq+','+Math.round(value*(lane===1?100:1000)):codes[kind]+this.seq)
+      this.ws.send(lane?(a===7?'H':a===5?'A':'G')+this.seq+','+Math.round(value*(a===5?100:1000)):codes[kind]+this.seq)
     } else return false
     this.view.pending.push({seq:this.seq,lane,action:a,value,tick:this.view.time(t)})
     return true

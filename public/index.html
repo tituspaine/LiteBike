@@ -117,6 +117,14 @@
  <div id="lineup"></div>
  <div id="introFoot"><span id="introNote"></span><b id="introCount"></b></div><div id="introBar"></div>
 </section>
+<div id="moveRest" class="pad" aria-hidden="true">
+ <svg class="bearings" viewBox="0 0 108 108"><path d="m49 14 5-4 5 4m35 35 4 5-4 5m-35 35-5 4-5-4M14 59l-4-5 4-5"/></svg>
+ <i><svg viewBox="0 0 24 24"><path d="M12 3 4 20l8-4 8 4z"/></svg></i>
+</div>
+<div id="aimRest" class="pad" aria-hidden="true">
+ <svg class="bearings" viewBox="0 0 108 108"><path d="M54 9v9m45 36h-9M54 99v-9M9 54h9"/></svg>
+ <i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.6"/><path d="M12 2v5m10 5h-5m-5 10v-5M2 12h5"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg></i>
+</div>
 <div class="stick" id="steering" hidden><i></i></div><div class="stick" id="aiming" hidden><i></i></div>
 <div id="left" class="turn"></div><div id="right" class="turn"></div>
 <section id="results" aria-label="Results" hidden>
@@ -151,16 +159,19 @@
  <div id="hangar"><span>Lobby backdrop</span><div id="backdrops"></div></div>
  <button class="go" id="saveGear"></button>
 </dialog>
-<dialog id="rotate" class="sheet"><svg viewBox="0 0 90 60"><rect x="12" y="14" width="66" height="35" rx="7"/><path d="M20 28v8M39 6h39l9 10m-10 0h10V6"/></svg><h2>Turn your phone sideways</h2><p>Drag your left thumb to steer and your right thumb to aim and fire. Swipe up in the middle to boost.</p><button id="rotateCancel">Back to lobby</button></dialog>
+<dialog id="rotate" class="sheet"><svg viewBox="0 0 90 60"><rect x="12" y="14" width="66" height="35" rx="7"/><path d="M20 28v8M39 6h39l9 10m-10 0h10V6"/></svg><h2>Turn your phone sideways</h2><p>Point the left stick to steer. Drag the right stick to aim and shoot. Tap the bolt to boost.</p><button id="rotateCancel">Back to lobby</button></dialog>
 <dialog id="vault" class="sheet"><button class="icon x" aria-label="Close rewards"><svg><use href="#close"/></svg></button><div class="kicker">RIDER REWARDS</div><h2 id="balance"></h2><div class="progress"><i id="progress"></i></div><div id="nextLevel"></div><div id="rewardsList"></div><button id="daily" class="go">CLAIM 25 CR</button><p id="dailyNote">A new reward opens at midnight UTC.</p></dialog>
 <dialog id="info">
 <button class="icon" id="dismiss" aria-label="Close"><svg><use href="#close"/></svg></button>
 <div class="kicker"><em></em> Biker Lite</div><h2 id="heading">How to play</h2>
 <div id="guide"><p>Every rider has a unique color. Cross your own trail or a teammate’s to erase it safely. Shooting a teammate clears their line. An enemy trail, enemy fire, solid cover or the boundary costs a life. Return after three seconds with a short shield.</p>
 <p>The three-minute match clock keeps running between rounds. A solo rider needs five KOs to win a round. A team needs eight. Solo riders start with four lives each and teams share twelve. Eliminate the opposition to win early. Most round wins takes the match. Points and KOs break ties. The MVP replay celebrates the top individual performance.</p>
-<div class="commands"><span>Steer</span><b>Drag on the left or hold A / D</b><span>Turn 90°</span><b>Tap either side or use arrow keys</b><span>Boost</span><b>Swipe up in the center or Space</b><span>Aim and fire</span><b>Drag on the right or hold the mouse button</b><span>Rapid fire</span><b>Hold the crosshair or E</b><span>Barrier</span><b>Swipe down or R</b><span>Camera</span><b>C or camera button</b><span>Friends / voice</span><b>F or chat button</b><span>Menu</span><b>Esc or menu button</b></div>
-<p class="sub">Hold your phone sideways. Double-tap the middle to fire or swipe down there to drop a barrier. Shots stop at trails and cover. Your own barrier can knock you out. Shields block firing. Select weapons and tuning in Loadout. Vote on a map before the team reveal. Drag horizontally in the left third to carve curves. Lift to hold your heading. Drag on the right to shoot in any direction, including behind you. Aim up to fire ahead in chase view. Tactical view faces north. Swipe anywhere in Settings switches to classic turns. You can still drag the fire button to aim. Press Q for quick chat. Ranked auto-pairs rivals for 30s. KOs score 2, rival KOs score 3. Fewer deaths break ties. Session ratings reset on exit. Cyan is Dawn, pink is Dusk. Use the map to find flags and control zones.</p></div>
-<div id="choices" hidden></div><div id="liveOptions" hidden><div id="sessionStats" hidden></div><p id="liveNote"></p><div class="prefgrid"><button id="toggleSound"></button><button id="graphics"></button><button id="touchMode"></button><button id="toggleNames"></button><button id="toggleTips"></button><button id="toggleRadio"></button><button id="toggleInvites"></button><button id="share">Share game</button></div><div id="shareResult"></div><div id="buildInfo">Biker Lite · __RELEASE__</div></div>
+<div class="commands"><span>Steer</span><b>Point the left stick or hold A / D</b><span>Turn 90°</span><b>Left-side swipe in Swipes mode or arrow keys</b><span>Boost</span><b>Tap the bolt or press Space</b><span>Aim and fire</span><b>Point the right stick or hold the mouse button</b><span>Rapid fire</span><b>Hold the right stick or E</b><span>Barrier</span><b>Tap the barrier or press R</b><span>Camera</span><b>C or camera button</b><span>Friends / voice</span><b>F or chat button</b><span>Menu</span><b>Esc or menu button</b></div>
+<p class="sub">Hold your phone sideways. Point the left stick to choose a heading. Lift to ride straight. The right stick fires in any direction, even behind you. Hold its center to fire ahead, or tap a target on the right side. Aim up for the camera’s forward direction. Tactical view faces north. White rings mark teammates and red diamonds mark opponents. Shots stop at trails and cover. Shields prevent firing. Your barrier can knock you out. Choose weapons in Loadout. Switch to Swipes in Settings for classic turns on the left. Press Q for quick chat. Ranked auto-pairs rivals for 30s. KOs score 2, rival KOs score 3. Fewer deaths break ties. Session ratings reset on exit. Cyan is Dawn, pink is Dusk. Use the map to find flags and control zones.</p></div>
+<div id="choices" hidden></div><div id="liveOptions" hidden><div id="sessionStats" hidden></div><p id="liveNote"></p><div id="musicMix">
+<label>Lobby music <output for="lobbyMusic" id="lobbyMusicLevel"></output><input type="range" id="lobbyMusic" aria-label="Lobby music volume" min="0" max="100" step="1" value="38"></label>
+<label>Battle music <output for="battleMusic" id="battleMusicLevel"></output><input type="range" id="battleMusic" aria-label="Battle music volume" min="0" max="100" step="1" value="25"></label>
+</div><div class="prefgrid"><button id="toggleSound"></button><button id="graphics"></button><button id="touchMode"></button><button id="toggleNames"></button><button id="toggleTips"></button><button id="toggleRadio"></button><button id="toggleInvites"></button><button id="share">Share game</button></div><div id="shareResult"></div><div id="buildInfo">Biker Lite · __RELEASE__</div></div>
 <button id="resume" class="go">GOT IT</button>
 <button id="leave" hidden>Leave arena</button>
 </dialog>

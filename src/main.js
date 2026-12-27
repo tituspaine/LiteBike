@@ -1,5 +1,5 @@
 import {showroomControls} from './showroom.js'
-import {bindRiding} from './steering.js'
+import {bindRiding,guardGestures} from './steering.js'
 import {Pacing} from './pacing.js'
 import {comms} from './comms.js'
 import {staging} from './staging.js'
@@ -12,6 +12,7 @@ import {makeResults} from './results.js'
 import {Display,COLORS} from './render.js'
 import {Fallback} from './fallback.js'
 import {Motor} from './sound.js'
+import {soundtrack} from './music.js'
 import {profile,vault} from './profile.js'
 import {Social,openClan} from './social.js'
 
@@ -26,6 +27,7 @@ const input=$('pilot'),modal=$('info'),motor=new Motor(false),map=$('map').getCo
 let display,game,social,f,notifier,bannerTimer,prevTime=0,lastStatus=0,rankKey='',mode,stage,lastM,explicitOffline=false,monitor=0,version=0
 function notify(s){$('notice').hidden=false;$('notice').textContent=s;clearTimeout(notifier);notifier=setTimeout(()=>$('notice').hidden=true,3800)}
 const account=vault(notify)
+const music=soundtrack(motor,profile,notify)
 const pace=new Pacing()
 let lastTrigger=-10
 const telemetry=new URLSearchParams(location.search).get('perf')==='1'
@@ -77,11 +79,11 @@ function tint(i){
   put('studioSpec',[colorNames[i],kits[profile.kit],gun(profile.weapon).name].join('  /  ').toUpperCase())
 }
 function updateSound(){
-  motor.muted=profile.muted;motor.level();doc.body.classList.toggle('silent',profile.muted)
+  motor.muted=profile.muted;motor.level();music.mix();doc.body.classList.toggle('silent',profile.muted)
   $('sound').setAttribute('aria-label',profile.muted?'Enable sound':'Mute sound')
-  $('toggleSound').textContent='Sound effects · '+(profile.muted?'Off':'On')
+  $('toggleSound').textContent='Game audio · '+(profile.muted?'Off':'On')
 }
-function sound(){profile.muted=!profile.muted;updateSound();account.save()}
+function sound(){profile.muted=!profile.muted;if(!profile.muted)motor.unlock();updateSound();account.save()}
 async function online(){
   if(game||doc.hidden)return
   const id=++version
@@ -201,9 +203,13 @@ function go(offline,options={}){
   livePaint=null
   startGame(offline,options)
 }
+function setSticks(){
+  $('hud').classList.toggle('dual',navigator.maxTouchPoints>0&&profile.touchScheme!=='swipe')
+  $('riderHint').textContent=profile.touchScheme==='swipe'?'SWIPE LEFT SIDE TO TURN   ·   AIM ON THE RIGHT':'LEFT STICK TO RIDE   ·   RIGHT STICK TO FIRE'
+}
 function startGame(offline,options){
   if(game||!display)return
-  closeStudio();display.inLobby?.(false);clearTouch();arenaMap=-1;pace.reset();explicitOffline=offline;setName();motor.start();lastStatus=0;lastM=null;rankKey='';monitor=0
+  closeStudio();display.inLobby?.(false);clearTouch();arenaMap=-1;pace.reset();explicitOffline=offline;setName();motor.start();music.play('battle');lastStatus=0;lastM=null;rankKey='';monitor=0
   $('telemetry').hidden=true
   $('notice').hidden=true;doc.activeElement?.blur()
   game=new Game({...options,side:profile.warSide||0,name:profile.name,color:profile.color,model:profile.model,kit:profile.kit,weapon:profile.weapon||0,tuning:profile.tuning||0,mode,offline})
@@ -211,7 +217,7 @@ function startGame(offline,options){
   game.onquick=showQuick
   $('return').hidden=$('fade').hidden=$('pings').hidden=$('radio').hidden=true
   $('hud').classList.remove('teamPlay')
-  $('riderHint').textContent=profile.swipe?'SWIPE TO TURN   ·   DOUBLE-TAP TO FIRE':'DRAG LEFT THUMB TO STEER   ·   DRAG RIGHT TO FIRE'
+  setSticks()
   $('riderHint').hidden=!!profile.noTips||!navigator.maxTouchPoints
   $('quick').hidden=offline
   $('hud').classList.remove('down')
@@ -226,7 +232,7 @@ function startGame(offline,options){
 function leave(){
   clearTouch();results.close();intro.close();modal.close();chat.close();social?.destroy();social=null
   try{screen.orientation?.unlock?.()}catch{}
-  game?.close();f=null;game=null;motor.stop()
+  game?.close();f=null;game=null;motor.stop();music.play('lobby')
   display.inLobby?.(true);tint(profile.color);change()
   doc.body.classList.remove('playing');$('hud').hidden=true;garageInfo();online()
 }
@@ -264,10 +270,24 @@ function drawMap(){
       map.strokeStyle='#fff';map.strokeRect(flag.x*k-7,flag.z*k-7,14,14)
     }
   }
-  for(const p of f.players){if(p===m||p.dead)continue;map.fillStyle=COLORS[p.color];map.fillRect(p.x*k-5,p.z*k-5,10,10)
-    if(p.team||p===f.rival){map.strokeStyle=p===f.rival?'#fff':teams[p.team];map.lineWidth=2;map.strokeRect(p.x*k-7,p.z*k-7,14,14)}}
+  for(const p of f.players){
+    if(p===m||p.dead)continue
+    const friendly=m.team&&m.team===p.team,x=p.x*k,z=p.z*k
+    map.beginPath()
+    if(friendly)map.arc(x,z,9,0,Math.PI*2)
+    else{map.moveTo(x,z-12);map.lineTo(x+11,z);map.lineTo(x,z+12);map.lineTo(x-11,z);map.closePath()}
+    map.fillStyle=COLORS[p.color];map.fill()
+    map.strokeStyle=friendly?'#fff':'#ff334b';map.lineWidth=4;map.stroke()
+  }
   if(m.dead)return
-  map.translate(m.x*k,m.z*k);map.rotate(m.dir*Math.PI/2);map.fillStyle=COLORS[m.color];map.strokeStyle='#fff';map.lineWidth=4
+  map.translate(m.x*k,m.z*k)
+  if(f.aim!=null){
+    map.save();map.rotate(f.aim*Math.PI/2)
+    map.strokeStyle='#ffffffe0';map.lineWidth=3;map.setLineDash([6,5])
+    map.beginPath();map.moveTo(0,-17);map.lineTo(0,-Math.min(120,gun(m.weapon,m.tuning).range*k));map.stroke()
+    map.restore()
+  }
+  map.rotate(m.dir*Math.PI/2);map.fillStyle=COLORS[m.color];map.strokeStyle='#fff';map.lineWidth=4
   map.beginPath();map.moveTo(0,-16);map.lineTo(12,12);map.lineTo(0,8);map.lineTo(-12,12);map.closePath();map.stroke();map.fill()
 }
 function update(dt,t){
@@ -296,7 +316,7 @@ function update(dt,t){
       $('banner').textContent=''
     }
     intro.show(f,game,display)
-    if(t-monitor>.2){social.update(f);monitor=t;if(modal.open)stats()}
+    if(t-monitor>.2){social.update(f);music.voice(social.isAudible());monitor=t;if(modal.open)stats()}
     return
   }
   if(intro.active){
@@ -332,7 +352,7 @@ function update(dt,t){
   if(f.result){
     if(!results.active){clearTouch();pace.reset()}
     results.show(f,display,t,names[modes.indexOf(mode)],rewarded)
-    if(t-monitor>.2){social.update(f);monitor=t;if(modal.open)stats()}
+    if(t-monitor>.2){social.update(f);music.voice(social.isAudible());monitor=t;if(modal.open)stats()}
     return
   }
   if(results.active){
@@ -343,7 +363,7 @@ function update(dt,t){
   countdown(m)
   if(t-lastStatus<.083)return
   lastStatus=t;motor.update(m,t);drawMap()
-  if(t-monitor>.2){social.update(f);monitor=t}
+  if(t-monitor>.2){social.update(f);music.voice(social.isAudible());monitor=t}
   for(const key of ['fire','block']){
     const el=$(key),v=m[key+'Charge']??1,wait=Math.max(m.shield||0,m[key+'In']||0)
     const value=v.toFixed(2)
@@ -406,7 +426,7 @@ function act(a){
     $(a).classList.add('held');setTimeout(()=>$(a).classList.remove('held'),100)
   }
 }
-function view(){display.tactical=!display.tactical;announce(display.tactical?'TACTICAL VIEW':display.bike?'CHASE VIEW':'CLOSE VIEW',650)}
+function view(){clearTouch();display.tactical=!display.tactical;announce(display.tactical?'TACTICAL VIEW':display.bike?'CHASE VIEW':'CLOSE VIEW',650)}
 function pause(){$('pings').hidden=true;panel('liveOptions',game?'Arena menu':'Settings')}
 async function daily(){
   const b=$('daily');b.disabled=true
@@ -430,7 +450,7 @@ const needsTurn=()=>navigator.maxTouchPoints>0 && innerWidth<innerHeight && inne
 function settingsLabels(){
   stats()
   $('graphics').textContent='Graphics · '+({Low:'Performance',High:'Detail',Auto:'Auto'}[profile.quality]||'Auto')
-  $('touchMode').textContent=profile.swipe?'Swipe anywhere':'Free steering'
+  $('touchMode').textContent=profile.touchScheme==='swipe'?'Controls · Swipes':'Controls · Twin sticks'
   $('toggleNames').textContent='Rider labels · '+(profile.hideNames?'Off':'On')
   $('toggleTips').textContent='Touch tips · '+(profile.noTips?'Off':'On')
   $('toggleRadio').textContent='Quick chat · '+(profile.noRadio?'Muted':'On')
@@ -542,6 +562,8 @@ function checkLink(){
 }
 
 function controls(){
+  music.controls()
+  for(const key of ['lobbyMusic','battleMusic'])$(key).onchange=()=>account.save()
   $('daily').onclick=daily
   $('resources').onclick=resources
   $('vault').querySelector('.x').onclick=()=>$('vault').close()
@@ -549,7 +571,7 @@ function controls(){
   $('settings').onclick=pause
   $('lobbyChat').onclick=()=>chat.open()
   $('quick').onclick=quickMenu
-  $('touchMode').onclick=()=>{clearTouch();profile.swipe=!profile.swipe;account.save();settingsLabels()}
+  $('touchMode').onclick=()=>{clearTouch();profile.touchScheme=profile.touchScheme==='swipe'?'dual':'swipe';setSticks();account.save();settingsLabels()}
   $('toggleNames').onclick=()=>{profile.hideNames=!profile.hideNames;display.hideNames=profile.hideNames;account.save();settingsLabels()}
   $('toggleTips').onclick=()=>{profile.noTips=!profile.noTips;account.save();settingsLabels()}
   $('toggleInvites').onclick=()=>{profile.noInvites=!profile.noInvites;account.save();settingsLabels()}
@@ -578,7 +600,7 @@ function controls(){
   $('help').onclick=()=>panel('guide','How to play')
   $('mode').onclick=choose;$('stage').onclick=()=>loadout(profile,account,bg=>{stage=bg;change();garageInfo()},mode==='ranked')
   $('sound').onclick=$('toggleSound').onclick=()=>{
-    if(social?.isAudible?.()){social.silence();if(!profile.muted)sound();notify('Microphone, voice and effects muted.');return}
+    if(social?.isAudible?.()){social.silence();if(!profile.muted)sound();notify('Microphone, voice, music and effects muted.');return}
     sound()
   }
   $('screen').hidden=!doc.fullscreenEnabled
@@ -593,15 +615,22 @@ function controls(){
     $(a).onpointerdown=e=>{e.preventDefault();act(a)}
     $(a).onclick=e=>{if(!e.detail)act(a)}
   }
+  guardGestures(doc,$('scene'),$('hud'),()=>!!game&&!doc.querySelector('dialog[open]'))
   riding=bindRiding($('scene'),$('fire'),{
     enabled:()=>!!game&&!!f?.me&&!f.me.dead&&!f.pregame&&!f.result&&!doc.querySelector('dialog[open]'),
-    act,swipeAnywhere:()=>profile.swipe,
+    act,swipeAnywhere:()=>profile.touchScheme==='swipe',
+    pads:left=>{
+      const box=$(left?'moveRest':'aimRest').getBoundingClientRect()
+      return box.width?{x:box.left+box.width/2,y:box.top+box.height/2,r:box.width/2}:null
+    },
     input:rideInput,
     aimAt:(x,y,d)=>display.aimAt?.(f.me,x,y,d)??(d??Math.atan2(x-innerWidth/2,innerHeight/2-y)*2/Math.PI),
     stick:(id,x,y,dx,dy)=>{
       const ring=$(id)
       if(x===undefined){ring.hidden=true;return}
+      $('riderHint').hidden=true
       ring.hidden=false
+      ring.style.setProperty('--angle',(dx||dy?Math.atan2(dx,-dy):0)+'rad')
       ring.style.transform='translate('+x+'px,'+y+'px)'
       ring.firstElementChild.style.transform='translate('+dx+'px,'+dy+'px)'
     },

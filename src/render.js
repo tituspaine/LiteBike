@@ -1,7 +1,7 @@
 import {Chase} from './dynamics.js'
 import {bearing,wrap,dx as vx,dz as vz} from './heading.js'
 import * as T from 'three'
-import {effects} from './effects.js'
+import {effects,riderTag} from './effects.js'
 import {objectives} from './objective.js'
 import {makeBike} from './bike.js'
 import {Turntable} from './showroom.js'
@@ -15,6 +15,41 @@ const cheap=navigator.maxTouchPoints>1||matchMedia('(pointer:coarse)').matches
 const layer=document.querySelector('#overlay'), ctx=layer.getContext('2d')
 function fit(c,canvas,w,h,scale) {
   canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);c.setTransform(scale,0,0,scale,0,0)
+}
+// Canvas names cannot read the WebGL depth buffer. Suppress the tag and
+// its light together when hard cover or another trail cuts the sightline.
+function coveredRider(f,m,p){
+  const dx=p.x-m.x,dz=p.z-m.z,sx=m.x+p.x,sz=m.z+p.z
+  const ax=Math.abs(dx),az=Math.abs(dz)
+  // Separating axes of a segment and an axis-aligned building footprint.
+  for(const [x,z,w,h] of f.obstacles||[]){
+    const X=sx-2*x,Z=sz-2*z
+    if(Math.abs(X)<=w+ax&&Math.abs(Z)<=h+az&&Math.abs(X*dz-Z*dx)<=w*az+h*ax)return true
+  }
+  for(const b of f.blocks||[]){
+    // Project onto the temporary barrier's normal and tangent. These
+    // barriers can be diagonal and are 0.77m thick with squared caps.
+    const u=b.x2-b.x,v=b.z2-b.z,l=Math.hypot(u,v)||1
+    const X=sx-b.x-b.x2,Z=sz-b.z-b.z2
+    if(Math.abs(X*u+Z*v)>l*(l+.77)+Math.abs(dx*u+dz*v))continue
+    if(Math.abs(X*v-Z*u)>.77*l+Math.abs(dx*v-dz*u))continue
+    if(Math.abs(X*dz-Z*dx)<=Math.abs(u*dz-v*dx)+.77*(ax+az)*1.42)return true
+  }
+  const minX=Math.min(m.x,p.x),maxX=Math.max(m.x,p.x)
+  const minZ=Math.min(m.z,p.z),maxZ=Math.max(m.z,p.z)
+  for(let i=f.trails.length-1;i>=0;i--){
+    const l=f.trails[i]
+    if(l.x<minX&&l.x2<minX||l.x>maxX&&l.x2>maxX||
+      l.z<minZ&&l.z2<minZ||l.z>maxZ&&l.z2>maxZ)continue
+    const u=l.x2-l.x,v=l.z2-l.z,X=l.x-m.x,Z=l.z-m.z
+    const det=dx*v-dz*u
+    if(!det)continue
+    const along=(X*v-Z*u)/det
+    if(along<=0||along>=1)continue
+    const cross=(X*dz-Z*dx)/det
+    if(cross>=0&&cross<=1)return true
+  }
+  return false
 }
 // Every run of occupied cells becomes one instanced prism. The deck glow and
 // fence share a single uploaded buffer, even for long rounds with many turns.
@@ -401,11 +436,13 @@ export class Display{
       if(!m.out&&d>230**2)continue
       tmp.set(p.x,2.65,p.z).project(c)
       if(tmp.z>1||tmp.z<0||Math.abs(tmp.x)>1.5||Math.abs(tmp.y)>1.3)continue
-      near.push({p,d,x:(tmp.x+1)*w/2,y:(1-tmp.y)*h/2-(this.tactical?20:0)})
+      const ally=!!m.team&&p.team===m.team
+      const covered=d<=120**2&&!this.tactical&&!m.out&&coveredRider(f,m,p)
+      near.push({p,d,ally,covered,x:(tmp.x+1)*w/2,y:(1-tmp.y)*h/2-(this.tactical?20:0)})
     }
     near.sort((a,b)=>a.d-b.d)
     ctx.textAlign='center';ctx.font=compact?'bold 10px Ox, sans-serif':'bold 12px Ox, sans-serif';ctx.textBaseline='middle'
-    for (const {p,d,x,y} of near){
+    for (const {p,d,ally,covered,x,y} of near){
       let b=this.pool[j]
       if(!b){b=makeBike(COLORS[p.color],false);this.pool[j]=b;this.scene.add(b)}
       b.userData.configure?.(p.model,p.kit)
@@ -413,29 +450,23 @@ export class Display{
       b.userData.update?.(dt,p.speed,t,p.steering?-.4*p.steering:0,p.boost>0?1:0)
       if(b.userData.paint!==p.color){b.userData.paint=p.color;b.userData.tint(COLORS[p.color])}
       j++
-      // Small chevrons track bikes. Names are reserved for close riders
+      // Small badges track bikes. Names are reserved for close riders
       // and never obscure another label, the player's bike or instruments.
-      if(d>100**2||m.out||this.hideNames)continue
-      const rival=p.id===f.rival?.id, ally=m.team&&p.team===m.team
-      const short=compact&&(!rival&&d>28**2||this.labels.length>=2)
+      if(d>100**2||m.out||covered)continue
+      const rival=p.id===f.rival?.id
+      const short=this.hideNames||compact&&(!rival&&d>28**2||this.labels.length>=2)
       const label=(rival?'RIVAL  ':'')+p.name
-      const width=short?0:Math.ceil(ctx.measureText(label).width)+14
+      const width=short?12:Math.ceil(ctx.measureText(label).width)+14
       const margin=Math.max(13,w*.018)
-      const ceiling=h<430?Math.max(45,h*.16):Math.max(64,h*.13)
+      const ceiling=(h<430?Math.max(45,h*.16):Math.max(64,h*.13))+(short?0:7)
       const left=x-width/2,right=x+width/2
       if(left<margin||right>w-margin||y<ceiling||y>h*.66||Math.abs(x-w*.5)<w*.105&&y>h*.44)continue
       if(!compact&&left<w*.22&&y<h*.46)continue
+      if(compact&&left<w*.2&&y<Math.max(95,h*.28))continue
+      if(Math.abs(x-w*.5)<w*.17&&y<(short?72:90))continue
       if(this.labels.some(box=>Math.abs(box.y-y)<25&&box.right+5>left&&box.left-5<right))continue
       this.labels.push({left,right,y})
-      const color=COLORS[p.color]
-      const dx=Math.round(x),dy=Math.round(y)
-      if(!short){
-        ctx.fillStyle='#070819ca';ctx.fillRect(dx-width*.5,dy-13,width,compact?15:17)
-        ctx.fillStyle=color;ctx.fillRect(dx-width*.5,dy-13,2,compact?15:17)
-        ctx.fillStyle='#fcfcff';ctx.fillText(label,dx,dy-(compact?5:4))
-      }
-      ctx.beginPath();ctx.moveTo(dx-4,dy+5);ctx.lineTo(dx,dy+8);ctx.lineTo(dx+4,dy+5)
-      ctx.lineWidth=2;ctx.strokeStyle=ally?'#7cecff':m.team?'#ff758a':color;ctx.stroke()
+      riderTag(ctx,ally,COLORS[p.color],Math.round(x),Math.round(y),short?'':label,width,compact)
     }
     for(;j<this.pool.length;j++)this.pool[j].visible=false
     // A narrow hit cross is only drawn for a confirmed server hit.
@@ -494,7 +525,7 @@ export class Display{
     if(f?.me||this.track)ctx.clearRect(0,0,this.w,this.h)
     if(f?.me)this.race(f,dt,t);else this.dock(t)
     if(!f?.me)this.bike.userData.update?.(dt,0,t)
-    this.objectives(f,t);this.effects(f,t,this.previewUntil,this.chase,reduced)
+    this.objectives(f,t);this.effects(f,t,this.previewUntil,this.chase,reduced,this.near)
     if(!f?.me)this.camera.updateMatrixWorld()
     this.world.update(this.camera,t,f?.size||256,!f?.me)
     this.renderer.render(this.scene,this.camera)

@@ -1,5 +1,41 @@
 import * as T from 'three'
 
+// The minimap and both racing views use the same friendly circle / hostile
+// diamond key. Prebake the falloff so small markers don't run a blur filter
+// or build a new gradient every frame on a phone.
+const marks=['#ff3141','#ffffff'], falloff=[]
+export function signalLight(c,ally,x,y,w,h=w){
+  const id=ally?1:0
+  if(!falloff[id]){
+    const sprite=document.createElement('canvas')
+    sprite.width=sprite.height=64
+    const g=sprite.getContext('2d'),bloom=g.createRadialGradient(32,32,0,32,32,32)
+    bloom.addColorStop(0,marks[id]+'eb')
+    bloom.addColorStop(.38,marks[id]+'74')
+    bloom.addColorStop(1,marks[id]+'00')
+    g.fillStyle=bloom;g.fillRect(0,0,64,64)
+    falloff[id]=sprite
+  }
+  c.drawImage(falloff[id],x-w*.5,y-h*.5,w,h)
+}
+
+export function riderTag(c,ally,color,x,y,text,width,compact){
+  const tint=marks[ally?1:0]
+  if(text){
+    const left=x-width/2,top=y-(compact?21:23),h=compact?15:17
+    signalLight(c,ally,x,top+h*.5,width+16,h+13)
+    c.fillStyle=ally?'#060b18e8':'#230711e8';c.fillRect(left,top,width,h)
+    c.fillStyle=color;c.fillRect(left,top,2,h)
+    c.fillStyle=ally?'#ffffff':'#ffb5b8';c.fillText(text,x,top+h*.5+.5)
+  }
+  signalLight(c,ally,x,y,23)
+  c.beginPath()
+  if(ally)c.arc(x,y,3.5,0,Math.PI*2)
+  else{c.moveTo(x,y-4.7);c.lineTo(x+4.7,y);c.lineTo(x,y+4.7);c.lineTo(x-4.7,y);c.closePath()}
+  c.lineWidth=4;c.strokeStyle='#0a081ce6';c.stroke()
+  c.strokeStyle=tint;c.lineWidth=2.25;c.stroke()
+}
+
 // Short-lived rider barricades. Static architecture lives in district.js.
 // The sensor stripes are rendered in metres so scaled models don't stretch.
 export function effects(scene,colors){
@@ -35,6 +71,7 @@ export function effects(scene,colors){
   })
   const walls=new T.InstancedMesh(box,wallShader,48)
   const lamps=colors.map(x=>new T.Color(x).convertLinearToSRGB())
+  const friendly=new T.Color(1,1,1),hostile=new T.Color(1,.025,.056)
   const amber=new T.Color(1,.46,.11),ice=new T.Color(.67,.89,1)
   walls.visible=false;walls.frustumCulled=false;walls.instanceMatrix.setUsage(T.DynamicDrawUsage);scene.add(walls)
 
@@ -61,7 +98,7 @@ export function effects(scene,colors){
         vec4 p=mix(start,finish,position.x);
         float size=origin.w;
         coord=vec2(position.x*2.-1.,position.y);
-        if(style==1.){
+        if(style==1.||style==3.){
           p.xy+=size*coord;
         }else if(style==2.){
           // A pool lies flat on the road and recedes in perspective.
@@ -128,7 +165,7 @@ export function effects(scene,colors){
     flashes.push({id:m.id,color:m.color,dir:bearing*Math.PI/2,weapon:m.weapon,t})
     if(flashes.length>12)flashes.shift()
   }
-  function paint(f,t,previewUntil,chase,reduced){
+  function paint(f,t,previewUntil,chase,reduced,visible){
     if(!f){
       bolts.visible=walls.visible=false;shots.length=flashes.length=wrecks.length=0
       blocks=null
@@ -154,6 +191,15 @@ export function effects(scene,colors){
     }
     const me=f.me
     used=0
+    // Two depth-tested quads per visible bike in the existing effects
+    // batch. The body occludes the halo, retaining its individual livery.
+    for(const {p,ally,d,covered} of visible){
+      if(covered||d>120**2)continue
+      const tint=ally?friendly:hostile
+      const radius=2.14+Math.min(.96,d*.00021)
+      spot(p.x,.066,p.z,radius*1.55,tint,ally?.79:1.15,2)
+      spot(p.x,1.01,p.z,radius,tint,ally?.62:.95,3)
+    }
     for(const e of f.events){
       if(e.type==='shot'){
         shots.push({e,t})

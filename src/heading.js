@@ -26,3 +26,12 @@ export function bridge(w,x,z,x2,z2) {
   const tx=((a+c)*.5-x)/(x2-x),tz=((b+d)*.5-z)/(z2-z)
   return tx<tz ? w.index(c,b) : w.index(a,d)
 }
+
+// Move toward a requested heading by at most one legal turn step. The
+// simulation and local prediction use exactly the same shortest-arc rule.
+export function seekDelta(from,to,hz){
+  let d=wrap(to-from)
+  if(d>2)d-=4
+  const max=turnRate(hz)
+  return Math.max(-max,Math.min(max,d))
+}

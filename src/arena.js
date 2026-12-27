@@ -147,12 +147,12 @@ export class Room {
       action={L:-1,R:1,B:2,F:3,P:4}[data[0]]
       seq=Number(data.slice(1))
     } else {
-      const m=/^([AG])([0-9]{1,6}),(-?[0-9]{1,4})$/.exec(data)
+      const m=/^([AGH])([0-9]{1,6}),(-?[0-9]{1,4})$/.exec(data)
       if (!m || (m[1]==='A' ? Math.abs(+m[3])>100 : +m[3]<0 || +m[3]>=4000)) {
         this.leave(ws,4002,'Invalid input')
         return
       }
-      action=m[1]==='A' ? [5,+m[3]/100] : [6,+m[3]/1000]
+      action=m[1]==='A' ? [5,+m[3]/100] : [m[1]==='H'?7:6,+m[3]/1000]
       seq=+m[2]
     }
     if (state.p.respawnTick || state.p.lives===0 || this.world.result || this.world.pregame) return

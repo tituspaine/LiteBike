@@ -1,4 +1,4 @@
-import {dx,dz,wrap,turnRate,bearing,coord,bridge} from './heading.js'
+import {dx,dz,wrap,turnRate,bearing,coord,bridge,seekDelta} from './heading.js'
 import { Combat,choice,gun } from './combat.js'
 import {MAPS,beginMatch,stepPregame,castVote,removeVoter,matchPacket} from './prematch.js'
 
@@ -64,6 +64,8 @@ function motion(p) {
   const m=[p.id,coord(p.x),coord(p.z),p.dir,p.t0,coord(p.x0),coord(p.z0),p.shieldEnd,p.boostEnd,p.ready,p.kos,p.deaths,p.streak,p.ack]
   if (p.rating!==undefined) m.push(p.rating,p.duel,p.duelDeaths,p.rivalId,p.wins)
   m.push(p.matchKos,p.matchDeaths,p.roundWins,p.fireReady,p.blockReady,p.steerSeq,p.fireSeq,p.steer)
+  // Optional trailing field keeps existing peers' acknowledgement offsets.
+  if(p.heading!=null)m.push(p.heading)
   return m
 }
 function fresh() { return {add:[],remove:[],lines:[],events:[],clears:[]} }
@@ -393,7 +395,7 @@ export class World {
     p.boostEnd = 0
     p.ready = this.tick
     p.lastTurn = -999
-    p.steer=0;p.aim=p.nextAim=null
+    p.steer=0;p.aim=p.nextAim=p.heading=null
     if (p.queue.length) p.ack = p.queue[p.queue.length-1][1]
     p.queue.length = 0
     p.streak = 0
@@ -510,11 +512,15 @@ export class World {
     // steering samples from slowing a turn or filling the discrete queue.
     if (Array.isArray(action)) {
       const [kind,value]=action
-      if (action.length!==2 || !Number.isFinite(value) || (kind!==5 && kind!==6)) return false
+      if (action.length!==2 || !Number.isFinite(value) || (kind!==5 && kind!==6 && kind!==7)) return false
       if (kind===5 ? Math.abs(value)>1 : value<0 || value>=4) return false
       if (this.pregame || this.result || !this.alive(p)) return true
-      if (kind===5) {p.steer=value;p.steerSeq=seq}
-      else {p.nextAim=value;p.fireSeq=seq}
+      if(kind===6){p.nextAim=value;p.fireSeq=seq}
+      else{
+        p.steer=kind===5?value:0
+        p.heading=kind===7?wrap(Math.round(value*1000)/1000):null
+        p.steerSeq=seq
+      }
       this.dirty.add(p)
       return true
     }
@@ -550,12 +556,19 @@ export class World {
           change = true
         }
       } else {
+        if(p.heading!=null){p.heading=null;p.steer=0}
         p.dir=wrap(p.dir+action)
         p.lastTurn = this.tick
         change = true
       }
     }
-    if (p.steer) {
+    if(p.heading!=null){
+      const d=seekDelta(p.dir,p.heading,this.hz)
+      p.steer=d/turnRate(this.hz)
+      p.dir=wrap(Math.round((p.dir+d)*1e6)/1e6)
+      if(p.dir===p.heading){p.heading=null;p.steer=0}
+      change=true
+    }else if (p.steer) {
       p.dir=wrap(Math.round((p.dir+p.steer*turnRate(this.hz))*1e6)/1e6)
       change=true
     }
@@ -711,7 +724,7 @@ export class World {
     else if (this.alive(p)) this.seal(p)
     p.x0=p.x;p.z0=p.z;p.t0=this.tick
     p.boostEnd=p.shieldEnd=p.steer=0
-    p.aim=p.nextAim=null
+    p.aim=p.nextAim=p.heading=null
     if(p.queue.length) p.ack=p.queue[p.queue.length-1][1]
     p.queue.length=0
     this.dirty.add(p)

@@ -38,7 +38,7 @@ export function loadout(profile,account,apply,ranked){
     options('backdrops',MAPS.map(m=>m.name),bg,i=>bg=i)
     const current=gun(weapon,kit),cost=kit&&!unlocked.includes(kit)?50:0
     $('gunStats').textContent=current.range+' m range    /    '+current.cooldown+'s recharge    /    '+(ranked?'Ranked · Stock only':profile.credits+' CR')
-    $('gunHelp').textContent='Drag on the left to steer. Drag on the right to aim and fire, or point and hold with a mouse. Hold the crosshair or E for auto-fire.'
+    $('gunHelp').textContent='Point the left stick to ride. Drag the right stick to fire in any direction. On desktop, point and hold the mouse or hold E for forward fire.'
     $('saveGear').textContent=cost?(profile.credits<cost?'NEED '+(cost-profile.credits)+' MORE CR':'UNLOCK & EQUIP  ·  50 CR'):'EQUIP'
     $('saveGear').disabled=profile.credits<cost
     $('saveGear').onclick=()=>{

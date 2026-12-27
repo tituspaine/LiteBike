@@ -146,9 +146,9 @@ test('wire rejects malformed angles and rates, independent acknowledgements supp
   a.send('A31,0');a.send('F32')
   w.step()
   assert.equal(w.packet().moves[0][13],32)
-  for(const action of [[5,2],[5,NaN],[5,-1.1],[6,4],[6,Infinity],[6,-1],[6,'2'],[6,.5,.5]])
+  for(const action of [[5,2],[5,NaN],[5,-1.1],[6,4],[6,Infinity],[6,-1],[6,'2'],[6,.5,.5],[7,4],[7,-1],[7,Infinity],[7,NaN]])
     assert.equal(w.command(p,action),false)
-  for(const data of ['G1,4000','A9,101','A10,-101','G1,-1','G1,NaN','G1,0.5']){
+  for(const data of ['G1,4000','A9,101','A10,-101','G1,-1','G1,NaN','G1,0.5','H10,-1','H2,4000','H2,1.4','H1,NaN']){
     const {ws,send}=attach()
     send(data)
     assert.equal(ws.code,4002)
@@ -170,4 +170,33 @@ test('smaller grids scale by room capacity and use the longer server-controlled 
   }
   for(const [mode,seconds] of [['easy',2],['multiplayer',1.65],['fast',1.4],['hyper',1.15]])
     near(tune(mode,0).boost,seconds,.02)
+})
+
+test('stick steering takes the short arc across north and stops at the target in prediction and on the server',()=>{
+  for(const mode of ['multiplayer','ranked','hyper']){
+    const w=new World(mode),p=rider(w,0,0,3.86),v=new View(mode)
+    w.packet();v.apply(w.packet(p.id),0)
+    v.pending.push({seq:8,lane:1,action:7,value:.09,tick:0})
+    assert.equal(w.command(p,[7,.09],8),true)
+    for(let i=1;i<=9;i++){
+      const before=p.dir
+      w.step()
+      const d=wrap(p.dir-before)
+      assert.ok(d<=turnRate(w.hz)+.000001)
+      const t=i*1000/w.hz
+      const f=v.frame(t,'live',0)
+      near(f.me.x,p.x,.0001);near(f.me.z,p.z,.0001)
+      if(i===2){
+        const packet=w.packet()
+        assert.equal(packet.moves[0].at(-1),.09)
+        v.apply(packet,t)
+        assert.equal(v.pending.length,0)
+      }
+    }
+    assert.equal(p.dir,.09);assert.equal(p.steer,0);assert.equal(p.heading,null)
+    w.command(p,[7,2],9);w.step()
+    const current=p.dir
+    w.command(p,[5,0],10);w.step()
+    assert.equal(p.dir,current);assert.equal(p.heading,null)
+  }
 })

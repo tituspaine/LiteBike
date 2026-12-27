@@ -1,4 +1,5 @@
 import {tracer} from './highlight.js'
+import {riderTag,signalLight} from './effects.js'
 
 // A GPU-independent view of the same race, with world north always up.
 const colors=['#c2ff36','#27f1ff','#578aff','#b879ff','#ff419c','#ff833b']
@@ -91,6 +92,7 @@ export class Fallback {
     root.replaceChildren(el)
     this.c=el.getContext('2d',{alpha:false})
     this.shots=[]
+    this.tags=new Float32Array(18)
     this.tactical=false
     this.tint(color);this.resize()
   }
@@ -180,14 +182,31 @@ export class Fallback {
         tracer(c,shot.weapon,colors[shot.color],x,z,x2,z2,Math.max(1.4,3.8/zoom),t-time,hit)
     }
     c.restore()
+    let tagged=0
     for(const p of f.players){
       if(p.dead||p.out)continue
       const x=p.x*zoom+dx,y=p.z*zoom+dy
       if(x<-25||y<-25||x>w+25||y>h+25)continue
       c.save();c.translate(x,y)
       const col=colors[p.color]
-      if(p!==me&&!far){
-        c.font='bold 11px sans-serif';c.textAlign='center';c.fillStyle='#eee';c.fillText((p.team?p.team===me.team?'ALLY · ':'FOE · ':'')+p.name,0,-20)
+      const ally=!!me.team&&p.team===me.team
+      if(p!==me){
+        // This is a top-down camera. The same two signals are placed on
+        // the playing surface, respecting each rider's original paint.
+        signalLight(c,ally,0,0,far?28:51)
+        const offset=far?14:24
+        const floor=x<w*.21?Math.max(78,h*.25):Math.max(61,h*.15)
+        if(y-offset>floor+6){
+          c.font='bold 11px Ox, sans-serif';c.textAlign='center';c.textBaseline='middle'
+          let label=!far&&!this.hideNames&&y-offset>floor+22?p.name:''
+          const width=label?Math.ceil(c.measureText(label).width)+14:12
+          if(x<width*.5+4||x>w-width*.5-4)label=''
+          for(let i=0;label&&i<tagged;i+=3){
+            if(Math.abs(y-this.tags[i+1])<27&&Math.abs(x-this.tags[i])<(width+this.tags[i+2])*.5+5)label=''
+          }
+          this.tags[tagged++]=x;this.tags[tagged++]=y;this.tags[tagged++]=label?width:12
+          riderTag(c,ally,col,0,-offset,label,width,true)
+        }
       }
       if(p===me||p.shield>0){
         c.strokeStyle=p.shield>0?'#37ecff':'#fff9';c.lineWidth=1.5
@@ -200,6 +219,7 @@ export class Fallback {
         c.fillStyle=col;c.beginPath();c.moveTo(-5,5);c.lineTo(0,32+3*Math.cos(22*t));c.lineTo(5,5);c.fill()
       }
       c.beginPath();c.moveTo(0,-15);c.lineTo(-9,9);c.lineTo(0,5);c.lineTo(9,9);c.closePath()
+      if(p!==me){c.strokeStyle=ally?'#fff':'#ff3141';c.lineWidth=4;c.stroke()}
       c.strokeStyle=p===me?'white':'#120f25';c.lineWidth=2;c.fillStyle=col;c.fill();c.stroke()
       c.restore()
     }

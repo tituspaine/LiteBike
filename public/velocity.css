@@ -17,3 +17,113 @@
   #hud #weapons button svg{transition:transform .12s ease-out}
   #hud #weapons button:active svg{transform:scale(.86)}
 }
+
+/* Landscape touch controls. Only buttons take events. The pad outlines and
+   thumbs share screen coordinates with the gesture surface underneath. */
+#hud .pad,#hud:is(.intro,.down,.finished) .stick{display:none}
+#hud.dual{
+  --move-x:max(calc(var(--left) + 64px),min(15.5vw,150px));
+  --aim-x:max(calc(var(--right) + 64px),min(15.5vw,150px));
+  --pad-y:max(calc(var(--bottom) + 63px),min(26dvh,141px));
+  --radar:clamp(65px,min(22dvh,10vw),114px);
+  --action:clamp(46px,13dvh,56px);
+  --gap:clamp(67px,8.7vw,83px);
+}
+#hud.dual:not(.intro,.down,.finished) .pad{display:grid}
+#hud.dual .pad,#hud.dual :is(#steering,#aiming){
+  position:absolute;pointer-events:none;border-radius:50%;width:108px;height:108px;
+  background:radial-gradient(circle,#0307166b 0%,#060b1a30 56%,#d2e9ff16 68%,transparent 71%);
+  border:1px solid #f0f7ff47;box-shadow:inset 0 0 0 1px #03071745,0 1px 9px #07081629;
+  place-items:center;color:#fff;
+}
+#hud.dual .pad{bottom:calc(var(--pad-y) - 54px);opacity:.83}
+#hud.dual #moveRest{left:calc(var(--move-x) - 54px)}
+#hud.dual #aimRest{right:calc(var(--aim-x) - 54px)}
+#hud.dual :is(.pad,.stick)::before{
+  content:"";position:absolute;inset:2px;width:auto;height:auto;border-radius:50%;
+  background:repeating-conic-gradient(from -1deg,#fff9 0deg 2deg,transparent 2deg 15deg);
+  mask:radial-gradient(closest-side,transparent 92%,black 93%);
+  -webkit-mask:radial-gradient(closest-side,transparent 92%,black 93%);
+}
+#hud.dual .pad .bearings{position:absolute;inset:0;width:100%;height:100%;color:#eef6ffdb;stroke-width:2.1}
+#hud.dual .pad i,#hud.dual .stick i{
+  position:absolute;top:50%;left:50%;margin:-19px;width:38px;height:38px;display:grid;place-items:center;
+  background:radial-gradient(at 35% 12%,#cbe0ff35,#0b142bad 80%);border-radius:50%;border:1.5px solid #fff9;
+  box-shadow:0 1px 7px #0203146e,inset 0 0 0 2px #e9eeff16
+}
+#hud.dual .pad i svg{stroke-width:2;width:22px;height:22px}
+#hud.dual #moveRest i svg{fill:#f8fdff38}
+#hud.dual:has(#steering:not([hidden])) #moveRest,
+#hud.dual:has(#aiming:not([hidden])) :is(#aimRest,#fire){opacity:0}
+#hud.dual :is(#steering,#aiming){margin:-54px;opacity:.95;color:var(--accent);z-index:1}
+#hud.dual :is(#steering,#aiming):after{
+  position:absolute;content:'';inset:-13px;width:auto;height:auto;
+  background:currentColor;clip-path:polygon(50% 0,56% 7%,50% 5%,44% 7%);
+  transform:rotate(var(--angle,0deg))
+}
+#hud.dual .stick i{border-color:currentColor;background:#10122699}
+#hud.dual #aiming i{border:2px solid currentColor;background:#10122699}
+#hud.dual .stick i:before{content:'';width:8px;height:8px;border-radius:50%;background:currentColor}
+#hud.dual #aiming i:after{content:'';position:absolute;inset:6px;border:1px solid currentColor;border-radius:50%}
+
+/* Keep the side and upper arc of both thumbs clear. The charge indicator
+   sits on the reticle. The separate fire key remains in classic controls. */
+#hud.dual #weapons{inset:0;pointer-events:none}
+#hud.dual #fire{
+  pointer-events:none;position:absolute;right:calc(var(--aim-x) - 23px);bottom:calc(var(--pad-y) - 23px);
+  width:46px;height:46px;border:0;background:none;box-shadow:none;
+}
+#hud.dual #fire.charged,#hud.dual #fire svg{display:none}
+#hud.dual #fire b{top:-14px}
+#hud.dual #weapons #block{
+  position:absolute;right:calc(var(--aim-x) + var(--gap));bottom:var(--bottom);
+  width:var(--action);height:var(--action)
+}
+#hud.dual #dash{left:calc(var(--move-x) + var(--gap));min-width:0;height:var(--action)}
+#hud.dual #dash .speed{position:absolute;left:calc(var(--action) + 11px);top:2px;gap:4px;font-size:9px}
+#hud.dual #dash .speed strong{font-size:clamp(21px,6.2dvh,27px)}
+#hud.dual #boost{
+  display:grid;place-items:center;width:var(--action);height:var(--action);border-radius:50%;
+  background:#080819b5;border:1px solid currentColor;box-shadow:inset 0 0 0 3px #07071776
+}
+#hud.dual #boost svg{width:48%!important;height:48%!important;grid-area:1/1}
+#hud.dual #boost::after{inset:0;border-radius:50%}
+#hud.dual #boost i,#hud.dual #boostLabel{
+  position:absolute;left:calc(var(--action) + 11px);pointer-events:none
+}
+#hud.dual #boost i{width:66px;height:5px;bottom:4px}
+#hud.dual #boostLabel{font-size:9px;bottom:11px}
+#hud.dual #alert{position:absolute;white-space:nowrap;bottom:100%;left:5px}
+#hud.dual #map{left:var(--left);top:var(--top);bottom:auto;right:auto;width:var(--radar);height:var(--radar)}
+#hud.dual #leftStats{left:calc(var(--left) + var(--radar) + 11px)}
+#hud.dual #telemetry{position:fixed;left:var(--left);top:calc(var(--top) + var(--radar))}
+#hud.dual #radio{bottom:calc(var(--pad-y) + 58px);padding:5px 8px;max-width:35vw}
+#hud.dual #riderHint{max-width:29vw;line-height:1.3}
+@media (max-width:760px),(orientation:portrait){
+  #hud.dual #dash .speed{left:0;top:-25px;font-size:8px}
+  #hud.dual #dash .speed strong{font-size:20px}
+  #hud.dual #boost i{left:50%;width:25px;bottom:6px;height:3px;transform:translateX(-50%) skewX(-18deg)}
+  #hud.dual #boostLabel{display:none}
+  #hud.dual #alert{bottom:calc(100% + 26px);left:-4px}
+  #hud.dual #riderHint{max-width:19vw}
+}
+@media(max-width:780px){
+  #hud.dual #leftStats .score{font-size:.95em}
+  #hud.dual #homeName:before{display:none}
+}
+@media(max-width:680px){
+  #hud.dual #leftStats{font-size:9px;left:calc(var(--left) + var(--radar) + 6px)}
+  #hud.dual #leftStats .score{gap:.27em}
+  #hud.dual #leftStats .score i{margin-inline:.2em}
+  #hud.dual #riderHint{bottom:calc(var(--bottom) + 51px);max-width:32vw}
+}
+@media(max-width:598px) and (orientation:landscape){
+  #hud.dual #leftStats .score svg{display:none}
+}
+@media(orientation:portrait){
+  #hud.dual{--gap:54px;--action:46px;--radar:56px}
+  #hud.dual #dash{left:calc(50% - var(--action) - 10px)}
+  #hud.dual #weapons #block{right:calc(50% - var(--action) - 10px)}
+  #hud.dual #dash .speed{left:15px}
+  #hud.dual #leftStats .score svg{display:none}
+}

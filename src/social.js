@@ -40,7 +40,6 @@ const style = `
 #crew .side:first-child:not(.ok) {color:#23e3ff}
 #crew .side:last-child:not(.ok) {color:#ff7594}
 #crew .empty {padding:15px;border:1px dashed #fff3;border-radius:8px;color:#d8d9f0}
-#crewBadge {position:fixed;z-index:5;top:max(env(safe-area-inset-top),78px);left:50%;transform:translateX(-50%);background:#0f0c22ef;color:var(--lime);padding:9px 14px;border:1px solid #b4e6807a;font:700 12px var(--ui);border-radius:8px;max-width:80vw;overflow:hidden;text-overflow:ellipsis}
 @media(min-width:600px) and (orientation:landscape) {
   #crew.wide {width:min(94vw,760px)}
   #crew .columns {display:grid;grid-template-columns:1fr 1.22fr;gap:18px;margin-top:12px}
@@ -63,7 +62,6 @@ const style = `
   #crew .log {height:clamp(85px,31dvh,155px)}
   #crew .riders {max-height:35dvh}
   #crew .voice button {font-size:13px}
-  #crewBadge{top:56px}
 }
 `
 const encode = buf => btoa(String.fromCharCode(...new Uint8Array(buf)))
@@ -170,7 +168,10 @@ export class Social {
     this.hudMic=microphoneButton(()=>this.mic(this.s))
     this.hudMic.id='hudMic'
     this.hudMic.hidden=true
-    document.getElementById('hud')?.append(this.hudMic)
+    this.voiceBar=el('div')
+    this.voiceBar.id='hudVoice'
+    this.voiceBar.append(this.chip,this.hudMic)
+    document.getElementById('hud')?.append(this.voiceBar)
     game.onsignal=(id,payload)=>this.receive(id,payload)
   }
   update(frame) {
@@ -197,7 +198,7 @@ export class Social {
     if (this.game) this.game.onsignal=null
     this.finish('',true)
     document.removeEventListener('visibilitychange',this.hideMic)
-    this.hudMic?.remove()
+    this.voiceBar?.remove()
     this.dialog.remove()
     this.chip.remove()
     this.sheet.remove()
@@ -255,13 +256,26 @@ export class Social {
     if(!this.available || !p || typeof p.token!=='string'|| !/^[a-zA-Z0-9+/]{24}$/.test(p.token)) return
     if(p.type==='ask') {
       const peer=this.people.find(r=>r.id===from)
-      if(!peer || this.s || this.profile.noInvites || this.ignored.has(from) || Date.now()<this.cooldown) return
+      if(!peer || this.profile.noInvites || this.ignored.has(from)) return
+      if(this.s?.phase==='waiting' && this.s.peer.id===from) {
+        // Crossed invitations keep the lower pilot's token. The other rider
+        // still has to accept explicitly before we share ICE candidates.
+        if(this.me.id<from)return
+        clearTimeout(this.s.tid)
+      } else if(this.s || Date.now()<this.cooldown) {
+        if(!this.busyUntil || Date.now()>=this.busyUntil) {
+          this.busyUntil=Date.now()+500
+          this.send({peer,token:p.token},'busy')
+        }
+        return
+      }
       this.cooldown=Date.now()+5000
       this.phase({token:p.token,peer},'invite',30000)
       return
     }
     const s=this.s
     if(!s || s.token!==p.token || from!==s.peer.id) return
+    if(p.type==='busy' && s.phase==='waiting')return this.finish('That rider is busy. Try again shortly.',false)
     if(p.type==='end') return this.finish(s.phase==='connecting'?unavailable:s.phase==='waiting'?'Invite declined.':'The other rider closed the link.',false)
     if(p.type==='ok' && s.phase==='waiting') return this.connect(s,true)
     if(p.type==='sdp' && s.phase==='connecting' && !s.gotSDP && typeof p.sdp==='string') {
@@ -392,11 +406,19 @@ export class Social {
     s.busy=true
     const request=s.request={}
     this.voice(s)
+    // Unlock Web Audio during the tap, before the permission prompt can
+    // consume the user gesture on mobile. Capture still requires consent.
+    try {
+      const context=new (window.AudioContext||window.webkitAudioContext)()
+      s.meter={context}
+      if(context.state==='suspended')context.resume().catch(()=>{})
+    } catch {} // Voice can work without a level meter.
     try {
       const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false})
       const track=stream.getAudioTracks()[0]
       if(this.s!==s || document.hidden || this.profile.muted || request!==s.request) {
         track.stop()
+        if(request===s.request)this.stopMeter(s)
         return
       }
       s.request=null
@@ -418,9 +440,9 @@ export class Social {
   // This branch only measures local input. It never connects to speakers, and
   // only the existing WebRTC sender transmits audio to the accepted peer.
   startMeter(s,stream) {
-    const meter=s.meter={}
+    const meter=s.meter
     try {
-      const context=meter.context=new (window.AudioContext||window.webkitAudioContext)()
+      const context=meter.context
       const source=meter.source=context.createMediaStreamSource(stream)
       const analyser=meter.analyser=context.createAnalyser()
       analyser.fftSize=2048

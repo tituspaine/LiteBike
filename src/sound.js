@@ -29,10 +29,19 @@ function discharge(c,kind,noise){
 
 export class Motor{
   constructor(muted){this.muted=muted}
+  unlock(){
+    try{
+      this.c??=new AudioContext({latencyHint:'interactive'})
+      if(this.c.state!=='running')this.c.resume().catch(()=>{})
+      return this.c
+    }catch{return null}
+  }
   start(){
     try{
-      if(!this.c){
-        const c=this.c=new AudioContext({latencyHint:'interactive'}), bus=this.bus=c.createGain()
+      const c=this.unlock()
+      if(!c)return
+      if(!this.bus){
+        const bus=this.bus=c.createGain()
         bus.connect(c.destination);bus.gain.value=0
         this.drive=c.createGain();this.drive.gain.value=.065;this.drive.connect(bus)
         const low=c.createBiquadFilter();low.frequency.value=390;low.connect(this.drive)
@@ -47,7 +56,7 @@ export class Motor{
         const src=c.createBufferSource();src.buffer=noise;src.loop=true
         const f=c.createBiquadFilter();f.type='lowpass';f.frequency.value=2000;src.connect(f);f.connect(this.wind);src.start()
       }
-      this.active=true;this.hold(false);this.c.resume().catch(()=>{});this.level()
+      this.active=true;this.hold(false);this.level()
     }catch{}
   }
   level(){if(this.bus)this.bus.gain.setTargetAtTime(this.active&&!this.muted&&!document.hidden?.68:0,this.c.currentTime,.04)}
@@ -62,7 +71,7 @@ export class Motor{
     this.wind.gain.setTargetAtTime(v?.114:.018+load*.027,this.c.currentTime,.18)
   }
   fx(kind,pan=0,volume=1){
-    if(!this.c||this.muted)return
+    if(!this.bus||this.muted)return
     const c=this.c,t=c.currentTime
     const burst=this.bursts?.[kind]
     if(burst){
