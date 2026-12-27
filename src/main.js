@@ -1,4 +1,5 @@
-import {bindSteering} from './steering.js'
+import {showroomControls} from './showroom.js'
+import {bindRiding} from './steering.js'
 import {Pacing} from './pacing.js'
 import {comms} from './comms.js'
 import {staging} from './staging.js'
@@ -29,7 +30,7 @@ const pace=new Pacing()
 const results=makeResults({teamNames,motor})
 const intro=pregameUI({teamNames,bikes,motor})
 let arenaMap=-1
-let clearTouch=()=>{}
+let riding,clearTouch=()=>{},closeStudio=()=>{}
 const put=(id,value)=>{const n=$(id),s=String(value);if(n.textContent!==s)n.textContent=s}
 function fillMeter(el,proportion){
   const scale='scaleX('+Math.max(0,Math.min(1,proportion)).toFixed(3)+')'
@@ -69,6 +70,7 @@ function tint(i){
   profile.color=i;css.setProperty('--accent',COLORS[i]);$('colorName').textContent=colorNames[i].toUpperCase()
   for(const [n,b] of [...$('colors').children].entries())b.setAttribute('aria-pressed',n===i)
   display?.tint(i)
+  put('studioSpec',[colorNames[i],kits[profile.kit],gun(profile.weapon).name].join('  /  ').toUpperCase())
 }
 function updateSound(){
   motor.muted=profile.muted;motor.level();doc.body.classList.toggle('silent',profile.muted)
@@ -128,6 +130,10 @@ function panel(section,title){
   modal.showModal();modal.scrollTop=0
 }
 function garageInfo(){
+  put('profileLevel','LV '+profile.level)
+  put('profileXP',profile.xp+' XP')
+  put('studioName',bikes[profile.model])
+  put('studioSpec',[colorNames[profile.color],kits[profile.kit],gun(profile.weapon).name].join('  /  ').toUpperCase())
   $('garageName').textContent=bikes[profile.model]+'  /  '+profile.credits+' CR'
   display?.bike?.userData.configure?.(profile.model,profile.kit)
   display.world?.reflect(display.bike)
@@ -193,14 +199,14 @@ function go(offline,options={}){
 }
 function startGame(offline,options){
   if(game||!display)return
-  clearTouch();arenaMap=-1;pace.reset();explicitOffline=offline;setName();motor.start();lastStatus=0;lastM=null;rankKey='';monitor=0
+  closeStudio();display.inLobby?.(false);clearTouch();arenaMap=-1;pace.reset();explicitOffline=offline;setName();motor.start();lastStatus=0;lastM=null;rankKey='';monitor=0
   $('notice').hidden=true;doc.activeElement?.blur()
   game=new Game({...options,side:profile.warSide||0,name:profile.name,color:profile.color,model:profile.model,kit:profile.kit,weapon:profile.weapon||0,tuning:profile.tuning||0,mode,offline})
   social=new Social({profile,save:account.save,notify});social.attach(game)
   game.onquick=showQuick
   $('return').hidden=$('fade').hidden=$('pings').hidden=$('radio').hidden=true
   $('hud').classList.remove('teamPlay')
-  $('riderHint').textContent=profile.swipe?'SWIPE TO TURN   ·   DOUBLE-TAP TO FIRE':'TAP SIDES TO TURN   ·   DOUBLE-TAP CENTER TO FIRE'
+  $('riderHint').textContent=profile.swipe?'SWIPE TO TURN   ·   DOUBLE-TAP TO FIRE':'DRAG LEFT THUMB TO STEER   ·   DRAG RIGHT TO FIRE'
   $('riderHint').hidden=!!profile.noTips||!navigator.maxTouchPoints
   $('quick').hidden=offline
   $('hud').classList.remove('down')
@@ -216,7 +222,7 @@ function leave(){
   clearTouch();results.close();intro.close();modal.close();chat.close();social?.destroy();social=null
   try{screen.orientation?.unlock?.()}catch{}
   game?.close();f=null;game=null;motor.stop()
-  tint(profile.color);change()
+  display.inLobby?.(true);tint(profile.color);change()
   doc.body.classList.remove('playing');$('hud').hidden=true;garageInfo();online()
 }
 function drawMap(){
@@ -228,8 +234,9 @@ function drawMap(){
   map.fillStyle='#aeb5e3ab'
   for(const [x,z,w,h] of f.obstacles||[])map.fillRect((x-w/2)*k,(z-h/2)*k,w*k,h*k)
   for(const b of f.blocks||[]){
-    map.fillStyle=COLORS[b.color]
-    map.fillRect(Math.min(b.x,b.x2)*k-2,Math.min(b.z,b.z2)*k-2,Math.abs(b.x-b.x2)*k+4,Math.abs(b.z-b.z2)*k+4)
+    map.strokeStyle=COLORS[b.color];map.lineWidth=5
+    map.beginPath();map.moveTo(b.x*k,b.z*k);map.lineTo(b.x2*k,b.z2*k);map.stroke()
+    map.lineWidth=2.8
   }
   for(const l of f.trails){
     map.strokeStyle=COLORS[l.color];map.globalAlpha=l.id===m.id?.99:.6
@@ -289,8 +296,12 @@ function update(dt,t){
   let rewarded=false
   for(const e of f.events){
     if(e.type==='shot'){
-      if(e.id===m.id||e.rays.some(ray=>ray[4]===m.id)||Math.hypot(e.rays[0][0]-m.x,e.rays[0][1]-m.z)<38)
-        motor.fx(gun(e.weapon).name.toLowerCase())
+      const x=e.rays[0][0]-m.x,z=e.rays[0][1]-m.z,d=Math.hypot(x,z)
+      if(e.id===m.id||e.rays.some(ray=>ray[4]===m.id)||d<45){
+        const yaw=display.tactical||!display.bike?0:m.dir*Math.PI/2
+        const pan=(Math.cos(yaw)*x+Math.sin(yaw)*z)/Math.max(1,d)
+        motor.fx(gun(e.weapon).name.toLowerCase(),e.id===m.id?0:pan,e.id===m.id?1:Math.max(.12,.79-d/65))
+      }
     }else if(e.type==='block'&&e.id===m.id)motor.fx('block')
     else if(e.type==='duel'){
       if(e.result==='win'){profile.credits+=25;profile.xp+=20;profile.level=1+Math.floor(profile.xp/100);account.save()}
@@ -326,7 +337,7 @@ function update(dt,t){
     const value=v.toFixed(2)
     if(el.style.getPropertyValue('--level')!==value)el.style.setProperty('--level',value)
     el.classList.toggle('charged',wait<=0)
-    put(key+'Time',wait>0?wait.toFixed(1):'')
+    put(key+'Time',wait>0&&(key!=='fire'||wait>.65)?wait.toFixed(1):'')
   }
   put('speed',Math.round(m.speed*3.6))
   put('lives',(m.team?teamNames[m.team].toUpperCase()+'  /  ':'')+m.lives+(m.lives===1?' LIFE':' LIVES'))
@@ -392,7 +403,7 @@ const needsTurn=()=>navigator.maxTouchPoints>0 && innerWidth<innerHeight && inne
 function settingsLabels(){
   stats()
   $('graphics').textContent='Graphics · '+({Low:'Performance',High:'Detail',Auto:'Auto'}[profile.quality]||'Auto')
-  $('touchMode').textContent=profile.swipe?'Swipe anywhere':'Instant turns'
+  $('touchMode').textContent=profile.swipe?'Swipe anywhere':'Free steering'
   $('toggleNames').textContent='Rider labels · '+(profile.hideNames?'Off':'On')
   $('toggleTips').textContent='Touch tips · '+(profile.noTips?'Off':'On')
   $('toggleRadio').textContent='Quick chat · '+(profile.noRadio?'Muted':'On')
@@ -551,17 +562,31 @@ function controls(){
   }
   $('dismiss').onclick=$('resume').onclick=()=>modal.close()
   $('exitResults').onclick=$('leave').onclick=leave;$('pause').onclick=pause;$('camera').onclick=view;$('friends').onclick=()=>social?.s?.phase==='invite'?social.open():chat.open()
-  for(const a of ['boost','fire','block']){
+  for(const a of ['boost','block']){
     $(a).onpointerdown=e=>{e.preventDefault();act(a)}
     $(a).onclick=e=>{if(!e.detail)act(a)}
   }
-  clearTouch=bindSteering($('scene'),{
-    enabled:()=>!!game&&!f?.pregame&&!f?.result,act,swipeAnywhere:()=>profile.swipe,
+  riding=bindRiding($('scene'),$('fire'),{
+    enabled:()=>!!game&&!!f?.me&&!f.me.dead&&!f.pregame&&!f.result&&!doc.querySelector('dialog[open]'),
+    act,swipeAnywhere:()=>profile.swipe,
+    input:(kind,value)=>game?.input(kind,value),
+    aimAt:(x,y,d)=>display.aimAt?.(f.me,x,y,d)??(d??Math.atan2(x-innerWidth/2,innerHeight/2-y)*2/Math.PI),
+    stick:(id,x,y,dx,dy)=>{
+      const ring=$(id)
+      if(x===undefined){ring.hidden=true;return}
+      ring.hidden=false
+      ring.style.transform='translate('+x+'px,'+y+'px)'
+      ring.firstElementChild.style.transform='translate('+dx+'px,'+dy+'px)'
+    },
     closePings:()=>{if($('pings').hidden)return false;$('pings').hidden=true;return true}
   })
+  clearTouch=riding.clear
+  window.addEventListener('blur',clearTouch)
+  doc.addEventListener('keyup',e=>riding.key(e.code,false))
   doc.addEventListener('keydown',e=>{
     if(e.repeat||e.altKey||e.metaKey||e.ctrlKey||doc.querySelector('dialog[open]')||!game)return
-    const a={ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',Space:'boost',ShiftLeft:'boost',KeyE:'fire',KeyR:'block'}[e.code]
+    if(riding.key(e.code,true)){e.preventDefault();return}
+    const a={ArrowLeft:'left',ArrowRight:'right',Space:'boost',ShiftLeft:'boost',KeyR:'block'}[e.code]
     if(a){e.preventDefault();act(a)}
     else if(e.code==='Escape'){e.preventDefault();pause()}
     else if(e.code==='KeyC')view()
@@ -583,10 +608,19 @@ function controls(){
 let lastPaint=0
 function loop(ms){
   requestAnimationFrame(loop)
-  if(doc.hidden||!game&&ms-lastPaint<(display.small?80:48)||(results.active||intro.active)&&ms-lastPaint<28)return
+  if(doc.hidden||(results.active||intro.active)&&ms-lastPaint<28)return
+  if(!game){
+    const table=display.table
+    const interval=table?.points.size?14:table?.spin||Math.abs(table?.speed)>.008?30:90
+    if(!table?.changed&&ms-lastPaint<interval)return
+  }
   const dt=Math.min((ms-prevTime)*.001,.1),t=ms*.001
+  if(game)riding.update(ms)
   prevTime=lastPaint=ms;f=game?.frame(ms)
-  if(f?.me)update(dt,t)
+  if(f?.me){
+    f.aim=riding.sight==='forward'?f.me.dir:riding.sight
+    update(dt,t)
+  }
   if(game&&f?.me&&(f.result||f.pregame))return
   if(game&&f?.me){
     const scale=pace.frame(ms,display.limit||1,display.ceiling||1)
@@ -608,6 +642,7 @@ async function init(){
   online();setInterval(online,30000)
   const root=$('scene')
   function flat(){
+    closeStudio();$('viewBike').hidden=true
     root.replaceChildren()
     display=new Fallback(root,profile.color)
     notify('3D unavailable. Using the 2D arena.')
@@ -618,6 +653,10 @@ async function init(){
   }catch(e){console.warn('3D unavailable',e);flat()}
   display.setQuality(profile.quality);display.hideNames=!!profile.hideNames
   tint(profile.color);change();garageInfo();controls()
+  if(display.table){
+    $('viewBike').hidden=false
+    closeStudio=showroomControls(root,()=>display.table,()=>!game&&!doc.querySelector('dialog[open]'))
+  }
   $('play').disabled=$('practice').disabled=false
   checkLink()
   window.addEventListener('hashchange',checkLink)

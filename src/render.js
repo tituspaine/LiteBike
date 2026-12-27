@@ -1,7 +1,9 @@
+import {bearing,wrap,dx as vx,dz as vz} from './heading.js'
 import * as T from 'three'
 import {effects} from './effects.js'
 import {objectives} from './objective.js'
 import {makeBike} from './bike.js'
+import {Turntable} from './showroom.js'
 import {makeWorld} from './world.js'
 
 export const COLORS=['#c2ff36','#27f1ff','#578aff','#b879ff','#ff419c','#ff833b']
@@ -49,10 +51,11 @@ function fences(scene){
         uniform float overhead;
         void main(){
           vec2 delta=segment.zw-segment.xy;
-          vec2 axis=sign(delta);
+          vec2 axis=normalize(delta);
           vec2 perp=vec2(-axis.y,axis.x);
           float halfWidth=${glow?'2.0':'mix(.115,.31,overhead)'};
-          world=mix(segment.xy,segment.zw,position.x) + perp*position.z*halfWidth;
+          world=mix(segment.xy,segment.zw,position.x) + perp*position.z*halfWidth
+            + axis*(position.x-.5)*.052;
           vec4 mv=viewMatrix*vec4(world.x,.027+position.y*1.88,world.y,1.);
           v=vec4(dot(world,axis),position.y,position.z,-mv.z);
           tint=paint;
@@ -128,16 +131,20 @@ function fences(scene){
     uniforms.overhead.value=overhead?1:0
     uniforms.player.value.set(f.me.x,f.me.z)
     active.clear()
-    for(const b of f.players)if(!b.dead&&!b.out)active.set(b.id,b)
+    for(const b of f.players)if(!b.dead&&!b.out)active.set(b.id,1.9)
     let k=0
-    for(const r of f.trails){
+    // Walk from the tail backwards. A turn can consist of several short
+    // chords within the bike itself. Trim one bike length across all of them.
+    for(let j=f.trails.length-1;j>=0;j--){
+      const r=f.trails[j]
       const {x,z}=r
       let {x2,z2}=r
-      const b=active.get(r.id)
-      if(b && x2===b.x && z2===b.z){
-        // The rear emitter lies 1.9 m behind the steering pivot.
-        if(Math.abs(x2-x)+Math.abs(z2-z)<=1.9)continue
-        x2-=Math.sign(x2-x)*1.9;z2-=Math.sign(z2-z)*1.9
+      const gap=active.get(r.id)
+      if(gap){
+        const distance=Math.hypot(x2-x,z2-z)
+        if(distance<=gap){active.set(r.id,gap-distance);continue}
+        x2-=(x2-x)*gap/distance;z2-=(z2-z)*gap/distance
+        active.delete(r.id)
       }
       if(x===x2&&z===z2)continue
       if(k===data.length)break
@@ -174,15 +181,33 @@ export class Display{
     this.cycle.add(bike,shadow());scene.add(this.cycle)
     this.world.reflect(bike)
     this.walls=fences(scene);this.effects=effects(scene,COLORS)
-    this.pool=[];this.debris=[];this.boost=0;this.shake=0;this.quality='Auto';this.limit=cheap?1.28:1.55
+    this.pool=[];this.debris=[];this.boost=0;this.shake=0;this.quality='Auto';this.limit=cheap?1.55:1.65
     this.track=false;this.tactical=false;this.small=cheap
-    this.ceiling=cheap?1.28:1.55
+    this.ceiling=cheap?1.55:1.65
+    this.table=new Turntable(reduced);this.showing=true
     this.labels=[];this.resize()
+  }
+  inLobby(showing){
+    if(this.showing===showing)return
+    this.showing=showing
+    if(!showing){
+      this.bike.userData.showroom?.(false)
+      this.bike.userData.race(this.quality==='Low'||this.quality==='Auto'&&this.limit<1.19)
+    }else{
+      this.bike.userData.race(false)
+      this.bike.userData.showroom?.(true)
+      this.world.reflect(this.bike)
+    }
+    this.resize()
   }
   resize(){
     const w=this.w=innerWidth,h=this.h=innerHeight
     this.camera.aspect=w/h
-    const ratio=Math.min(devicePixelRatio,this.limit,Math.sqrt((cheap?1400000:3000000)/(w*h)))
+    // The turntable gets its own pixel budget. Entering a race immediately
+    // restores the adaptive limit, including the last automatic reduction.
+    const ratio=this.showing?
+      Math.min(Math.max(cheap?2.25:1.35,devicePixelRatio),cheap?3:2,Math.sqrt((cheap?2600000:4800000)/(w*h))):
+      Math.min(devicePixelRatio,this.limit,Math.sqrt((cheap?1400000:3000000)/(w*h)))
     if(this.drawW!==w||this.drawH!==h||ratio!==this.ratio){
       this.renderer.setDrawingBufferSize(w,h,ratio)
       this.ratio=ratio;this.drawW=w;this.drawH=h
@@ -231,20 +256,21 @@ export class Display{
   }
   dock(time){
     const {camera:c,cycle,bike}=this,ratio=this.w/this.h,mobile=ratio<=1
-    const shift=mobile||cheap?0:(reduced?0:Math.sin(time*.24)*.13)
-    if (this.track)this.bike.userData.race(false)
-    cycle.position.set(0,0,0);cycle.rotation.set(0,0,0);bike.rotation.set(0,0,0)
-    if(mobile){
-      c.position.set(-7.4,2.15,-3.9)
-      c.fov=2*Math.atan(.277/ratio)*180/PI
-      c.fov=Math.max(c.fov,37)
-    }else{
-      c.position.set(-6.48+shift,2.1,-3.8-shift)
-      c.fov=Math.max(25,2*Math.atan(.493/ratio)*180/PI)
-    }
-    c.up.set(0,1,0);c.lookAt(0,.94,0);c.updateProjectionMatrix()
-    c.projectionMatrix.elements[8]=mobile?0:-.395
-    c.projectionMatrix.elements[9]=mobile?-.226:.088
+    const table=this.table,large=table.inspect
+    table.step(time*1000)
+    cycle.position.set(0,0,0);cycle.rotation.set(0,table.yaw,0);bike.rotation.set(0,0,0);bike.position.y=0
+    const angle=.53,range=mobile?8.7:7.72,tilt=table.pitch
+    const horiz=range*Math.cos(tilt)
+    c.position.set(-Math.cos(angle)*horiz,.974+Math.sin(tilt)*range,-Math.sin(angle)*horiz)
+    const side=Math.abs(Math.cos(angle+table.yaw))
+    const vertical=Math.sin(tilt)
+    const height=Math.max(1.82,1.63+vertical*(1.44-1.02*side))
+    const spread=large?Math.max(2.62/ratio,height)/table.zoom:mobile?
+      Math.max(2.44/ratio,2.95):Math.max((4.44+side*.54)/ratio,height*(this.h<=380?1.07:1))
+    c.fov=2*Math.atan(spread/range)*180/PI
+    c.up.set(0,1,0);c.lookAt(0,.974,0);c.updateProjectionMatrix()
+    c.projectionMatrix.elements[8]=large||mobile?0:-.397
+    c.projectionMatrix.elements[9]=large?-.035:mobile?-.234:.035
     c.projectionMatrixInverse.copy(c.projectionMatrix).invert()
     if(this.track){
       this.track=false;this.walls(null);cycle.visible=true;this.knockedOut=false
@@ -252,9 +278,18 @@ export class Display{
       this.debris.length=0;this.boost=0;this.shake=0
     }
   }
+  // A touch stick is relative to the camera. For a mouse, project the
+  // pointer through the camera onto the plane of the weapon muzzle.
+  aimAt(m,x,y,d){
+    if(d!=null)return wrap((this.tactical?0:-this.angle*2/PI)+d)
+    const c=this.camera
+    tmp.set(2*x/this.w-1,1-2*y/this.h,.5).unproject(c).sub(c.position).normalize()
+    const length=Math.min(500,(c.position.y-1.15)/Math.max(.001,-tmp.y))
+    return bearing(c.position.x+tmp.x*length-m.x,c.position.z+tmp.z*length-m.z)
+  }
   race(f,dt,t){
     const {me:m}=f,{camera:c,cycle,bike,w,h}=this
-    this.bike.userData.race(this.quality==='Low'||cheap&&this.quality!=='High')
+    this.bike.userData.race(this.quality==='Low'||this.quality==='Auto'&&this.limit<1.19)
     const inactive=!!(m.dead||m.out)
     const hold=inactive&&this.track
     const dir=-m.dir*PI/2, jump=!this.track||this.knockedOut||this.deaths!==m.deaths||Math.hypot(cycle.position.x-m.x,cycle.position.z-m.z)>32
@@ -262,17 +297,20 @@ export class Display{
     this.knockedOut=inactive
     cycle.visible=!inactive
     if(!hold){
-      if(jump){this.angle=dir;this.shake=0;this.boost=0}
+      if(jump){this.angle=dir;this.shake=0;this.boost=0;this.bank=0}
       let delta=Math.atan2(Math.sin(dir-this.angle),Math.cos(dir-this.angle))
       this.angle+=delta*(1-Math.exp(-dt*(reduced?100:28)))
       this.boost+=((m.boost>0?1:0)-this.boost)*(1-Math.exp(-dt*10))
       this.shake*=Math.exp(-dt*8)
       cycle.position.set(m.x,0,m.z);cycle.rotation.y=dir-Math.sin(dir-this.angle)*.43
-      bike.rotation.z=reduced?0:cap(delta*.27,-.42,.42)
+      const bank=cap(delta*.25-.44*(m.steering||0),-.50,.50)
+      this.bank+=(bank-this.bank)*(1-Math.exp(-dt*14))
+      bike.rotation.z=reduced?0:this.bank
+      bike.position.y=reduced?0:.072*Math.abs(this.bank)
       bike.userData.update?.(dt,m.speed,t)
       const rush=m.speed/(m.boost>0?2:1)>45?1:0
       const wide=cap((w/h-1.6)*1.6,0,1)
-      const back=7.7-.57*wide+this.boost*1.28+rush*.93
+      const back=7.27-.48*wide+this.boost*1.14+rush*.93
       c.up.set(0,1,0)
       if(this.tactical){
         c.position.set(m.x,62,m.z+.001);c.lookAt(m.x,0,m.z)
@@ -310,7 +348,7 @@ export class Display{
       let b=this.pool[j]
       if(!b){b=makeBike(COLORS[p.color],false);this.pool[j]=b;this.scene.add(b)}
       b.userData.configure?.(p.model,p.kit)
-      b.visible=true;b.position.set(p.x,0,p.z);b.rotation.y=-p.dir*PI/2
+      b.visible=true;b.position.set(p.x,0,p.z);b.rotation.set(0,-p.dir*PI/2,reduced?0:-.4*(p.steering||0),'YXZ')
       if(b.userData.paint!==p.color){b.userData.paint=p.color;b.userData.tint(COLORS[p.color])}
       j++
       // Small chevrons track bikes. Names are reserved for close riders
@@ -339,6 +377,16 @@ export class Display{
     }
     for(;j<this.pool.length;j++)this.pool[j].visible=false
     for(const e of f.events){
+      if(e.type==='shot'&&!reduced){
+        if(e.id===m.id)this.shake=Math.max(this.shake,e.weapon===1?.10:.038)
+        for(const [x,z,X,Z,hit] of e.rays){
+          if(this.debris.length>120||(X-m.x)**2+(Z-m.z)**2>65**2)continue
+          for(let k=0;k<(hit?10:3);k++){
+            const q=Math.random()*tau,speed=3+Math.random()*8
+            this.debris.push({x:X,y:1.15,z:Z,vx:Math.cos(q)*speed,vy:2+Math.random()*5,vz:Math.sin(q)*speed,life:.12+.14*Math.random(),c:hit?'#ffd36c':COLORS[e.color]})
+          }
+        }
+      }
       if(e.type!=='crash')continue
       if(e.id===m.id&&!reduced)this.shake=.42
       if(Math.hypot(e.x-m.x,e.z-m.z)>100||this.debris.length>120||reduced)continue
@@ -353,6 +401,29 @@ export class Display{
       if(tmp.z>1||tmp.z<0)continue
       ctx.beginPath();ctx.moveTo((1+tmp.x)*w/2,(1-tmp.y)*h/2);tmp.set(a.x,a.y,a.z).project(c)
       ctx.lineTo((1+tmp.x)*w/2,(1-tmp.y)*h/2);ctx.strokeStyle=a.c;ctx.stroke()
+    }
+    // A small sight floats on the firing plane. When aiming behind the
+    // chase camera it becomes a bearing marker beside the rear wheel.
+    if(f.aim!=null&&!inactive){
+      const a=f.aim
+      tmp.set(m.x+vx(a)*24,1.15,m.z+vz(a)*24).project(c)
+      const off=tmp.z<0||tmp.z>1||Math.abs(tmp.x)>.86||Math.abs(tmp.y)>.82
+      const rot=a*PI/2+(this.tactical?0:this.angle)
+      const x=off?w*.5+Math.sin(rot)*h*.19:(1+tmp.x)*w/2
+      const y=off?h*(.676-.166*Math.cos(rot)):(1-tmp.y)*h/2
+      const r=(compact?7:10)+(1-(m.fireCharge??1))*3
+      ctx.save();ctx.translate(x,y)
+      ctx.strokeStyle=m.shield?'#9ca8c4':'#ffffff'
+      ctx.shadowColor='#040412';ctx.shadowBlur=4;ctx.lineWidth=1.65
+      if(off){
+        ctx.rotate(rot);ctx.beginPath();ctx.moveTo(-6,5);ctx.lineTo(0,-4);ctx.lineTo(6,5);ctx.stroke()
+      }else{
+        for(let j=0;j<4;j++){
+          ctx.beginPath();ctx.arc(0,0,r,.32,PI*.5-.32);ctx.stroke();ctx.rotate(PI/2)
+        }
+        ctx.fillStyle=COLORS[m.color];ctx.fillRect(-1.5,-1.5,3,3)
+      }
+      ctx.restore()
     }
     if(this.boost>.12&&!reduced&&this.quality!=='Low'){
       ctx.strokeStyle='rgba(220,247,255,'+this.boost*.4+')';ctx.lineWidth=1.25

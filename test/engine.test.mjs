@@ -54,11 +54,12 @@ test('a boost never tunnels through a one-cell trail and cannot stack',()=>{
   w.command(b,2); w.step()
   assert.equal(a.kos,1)
   assert.equal(b.deaths,1)
-  const c=rider(w,20,50)
+  const c=rider(w,-70,50)
   const start=w.tick
   w.command(c,2); w.command(c,2)
-  step(w,BOOST_TIME*HZ+1)
-  assert.equal(c.z,50-BOOST_TIME*HZ*2-1)
+  const ticks=Math.round(BOOST_TIME*HZ)
+  step(w,ticks+1)
+  assert.equal(c.z,50-ticks*2-1)
   assert.equal(c.ready,start+RECHARGE*HZ)
 })
 test('crossing your own trail erases it and only the arena wall costs a life',()=>{
@@ -150,7 +151,11 @@ test('journal extrapolates exact rider positions through boosts, deaths, relaunc
       assert.equal(a.kos,b.kos)
       assert.equal(a.deaths,b.deaths)
     }
-    for (const l of f.trails) assert.ok(l.life>0 && l.life<=1 && (l.x===l.x2 || l.z===l.z2))
+    for (const l of f.trails) {
+      assert.ok(l.life>0 && l.life<=1)
+      assert.ok([l.x,l.x2,l.z,l.z2].every(n=>Number.isFinite(n) && Math.abs(n)<=w.size))
+      if(!w.riders.get(l.id).bot) assert.ok(l.x===l.x2 || l.z===l.z2)
+    }
   }
 })
 test('practice votes first, then responds to input before a network tick',()=>{
@@ -300,7 +305,7 @@ test('server derives class stats and normalizes every ranked preset',()=>{
   assert.equal(p.kit,0)
   assert.equal(p.shieldEnd,47)
   w.command(p,2); w.step()
-  assert.equal(p.boostEnd,26)
+  assert.equal(p.boostEnd,Math.round(BOOST_TIME*HZ)+2)
   assert.equal(p.ready,143)
   assert.equal(p.steps,2)
 })

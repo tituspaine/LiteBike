@@ -1,14 +1,15 @@
 import { gun,choice,BLOCK_TIME,BLOCK_RECHARGE } from './combat.js'
-import { World, DX, DZ, byScore, modeOf, MODES, HEAT, MIN_SIZE, cleanColor, cleanName, cleanStyle, cleanModel, cleanSide, tune, tier, byRating } from './sim.js'
+import { World, byScore, modeOf, MODES, HEAT, MIN_SIZE, cleanColor, cleanName, cleanStyle, cleanModel, cleanSide, tune, tier, byRating } from './sim.js'
 
-import { MAPS } from './prematch.js'
+import {dx,dz,turnRate,wrap} from './heading.js'
+import { obstaclesFor } from './prematch.js'
 
 const now = () => performance.now()
 const clamp = n => Math.max(0,Math.min(1,n))
 const actions = {left:-1,right:1,boost:2,fire:3,block:4}
 const codes = {left:'L',right:'R',boost:'B',fire:'F',block:'P'}
 
-// The view extrapolates straight motion only. It cannot report a position,
+// The view predicts free steering and short straight runs. It cannot report a position,
 // crash, power level or score. The authority validates all riders every tick.
 export class View {
   constructor(mode) {
@@ -116,11 +117,17 @@ export class View {
       p.roundWins=row[offset+2]
       p.fireReady=row[offset+3] || 0
       p.blockReady=row[offset+4] || 0
-      if (id === this.id) {
-        const idx = this.pending.findIndex(k=>k.seq===ack)
-        if (idx>=0) {
-          this.pending.splice(0,idx+1)
-          p.reconcile=true
+      p.steer=row[offset+7]||0
+      if (id===this.id && this.pending.length) {
+        // The server can accept steering and shooting while a boost or
+        // snap turn waits in its queue. Retire each stream independently.
+        const receipts=[ack,row[offset+5],row[offset+6]]
+        for(let lane=0;lane<3;lane++){
+          if(!receipts[lane])continue
+          const end=this.pending.findIndex(k=>k.seq===receipts[lane]&&(k.lane||0)===lane)
+          if(end===-1)continue
+          if(lane===0&&this.pending[end].action<3)p.reconcile=true
+          for(let i=end;i>=0;i--)if((this.pending[i].lane||0)===lane)this.pending.splice(i,1)
         }
       }
       Object.assign(p,{ax:x,az:z,ad:dir,at:d.tick,t0,x0,z0,shieldEnd,boostEnd,ready,kos,deaths,streak})
@@ -184,47 +191,61 @@ export class View {
         p.x=p.ax;p.z=p.az;p.dir=p.ad;p.speed=p.shield=p.boost=p.charge=0
         continue
       }
-      const dt = this.result ? 0 : clock-p.at
-      const extra = p.boostEnd>p.at ? Math.min(dt,p.boostEnd-p.at) : 0
+      let steer=p.steer, from=p.at
       let x=p.ax, z=p.az, dir=p.ad, boost=p.boostEnd, ready=p.ready
       let x0=p.x0,z0=p.z0,t0=p.t0
-      if (p===me && this.pending.length) {
-        // Turn the camera immediately, then reconcile to the server's corner
-        // on acknowledgement. Unacknowledged moves never award points.
-        let from = p.at
-        for (const k of this.pending) {
-          if (k.action>=3) continue
-          const turn = Math.max(from, Math.min(clock,k.tick))
-          const travel = turn-from+Math.max(0,Math.min(turn,boost)-from)
-          x += DX[dir]*travel; z += DZ[dir]*travel
-          if (k.action === 2) {
-            if (ready <= turn) { boost=turn+Math.round(this.hz*p.stats.boost); ready=turn+Math.round(this.hz*p.stats.recharge) }
-          } else {
-            this.segment(p.id,p.color,t0,turn,x0,z0,x,z,clock)
-            x0=x; z0=z; t0=Math.max(turn,p.shieldEnd)
-            dir=(dir+k.action+4)%4
+      const advance=until=>{
+        // Match the server's turn-before-move integration. Fractional
+        // render ticks move along that same one-metre chord. Never loop
+        // over an entire straight if a network anchor is several seconds old.
+        if(!steer || until<=from){
+          const travel=until-from+Math.min(until,boost)-Math.min(from,boost)
+          x+=dx(dir)*travel;z+=dz(dir)*travel
+        }else{
+          const rate=turnRate(this.hz)*steer
+          while(from<until){
+            const u=Math.min(1,until-from)
+            const distance=u*(from<boost?2:1)
+            const next=wrap(Math.round((dir+rate)*1e6)/1e6)
+            x+=dx(next)*distance;z+=dz(next)*distance
+            dir=u===1?next:wrap(dir+rate*u)
+            from+=u
           }
-          from = turn
         }
-        const dist = clock-from+Math.max(0,Math.min(clock,boost)-from)
-        x += DX[dir]*dist; z += DZ[dir]*dist
-      } else {
-        x += DX[dir]*(dt+extra); z += DZ[dir]*(dt+extra)
+        from=until
       }
+      if (p===me) {
+        for (const k of this.pending) {
+          if (k.action>=3 && k.action!==5) continue
+          const turn = Math.max(from, Math.min(clock,k.tick))
+          advance(turn)
+          if (k.action===2) {
+            if (ready<=turn) {boost=turn+Math.round(this.hz*p.stats.boost);ready=turn+Math.round(this.hz*p.stats.recharge)}
+          }else{
+            this.segment(p.id,p.color,t0,turn,x0,z0,x,z,clock)
+            x0=x;z0=z;t0=Math.max(turn,p.shieldEnd)
+            if(k.action===5)steer=k.value
+            else dir=wrap(dir+k.action)
+          }
+        }
+      }
+      if(!this.result)advance(clock)
+      p.steering=steer
       // Immediate predicted steering can put the front wheel just ahead
       // of the acknowledged corner. Recover along the new straightaway
       // over a few frames. Keep the wall axis-aligned and never interpolate
       // across a crash, respawn, sharp turn or a lengthy suspension.
+      if(steer||!Number.isInteger(dir))p.reconcile=false
       if (p===me && p.reconcile) {
         p.reconcile=false
         if (!this.result && p.speed && p.dir===dir && elapsed<this.hz*.1) {
           const step=elapsed*p.speed/this.hz
-          const delta=(x-p.x)*DX[dir]+(z-p.z)*DZ[dir]
+          const delta=(x-p.x)*dx(dir)+(z-p.z)*dz(dir)
           if (Math.abs(delta-step)<this.hz*.2) {
             const move=Math.max(.5*step,Math.min(1.5*step,delta))
-            const correction=Math.max(move-delta,-Math.max(0,(x-x0)*DX[dir]+(z-z0)*DZ[dir]))
-            x+=DX[dir]*correction
-            z+=DZ[dir]*correction
+            const correction=Math.max(move-delta,-Math.max(0,(x-x0)*dx(dir)+(z-z0)*dz(dir)))
+            x+=dx(dir)*correction
+            z+=dz(dir)*correction
             p.reconcile=Math.abs(correction)>.0001
             // When the turn moved sideways, shift the displayed corner
             // and the bike together. Never mutate the server's journal.
@@ -264,7 +285,7 @@ export class View {
       objective:this.objective || null,rival:this.rows.get(me?.rivalId) || null,duelRemaining:Math.max(0,((this.duelEnd||0)-clock)/this.hz),
       round:this.round,roundWins:this.roundWins,teamKills:this.teamKills,matchScores:this.matchScores,matchKills:this.matchKills,
       result:this.result,restart:Math.max(0,(this.restartAt-clock)/this.hz),room:this.room,
-      map:this.map,obstacles:MAPS[this.map]?.obstacles||[],capacity:this.capacity,
+      map:this.map,obstacles:obstaclesFor(this.map,this.size),capacity:this.capacity,
       pregame:this.pregame?{...this.pregame,remaining:Math.max(0,(this.pregame.until-clock)/this.hz)}:null,
       size:this.size,events,humans:this.humans,status,ping,online:status==='live',
       remaining:Math.min(HEAT,Math.max(0,(this.end-clock)/this.hz))}
@@ -414,15 +435,21 @@ export class Game {
     }
     return true
   }
-  input(kind) {
-    const a = actions[kind], t=now()
+  input(kind,value) {
+    const lane=kind==='steer'?1:kind==='aim'?2:0
+    const a=lane===1?5:lane===2?6:actions[kind],t=now()
+    if(lane && !Number.isFinite(value))return false
+    if(lane===1)value=Math.max(-100,Math.min(100,Math.round(value*100)))/100
+    if(lane===2)value=(Math.round(wrap(value)*1000)%4000)/1000
     if (this.local && !this.closed) this.advancePractice(t)
     if (this.view.pregame || this.view.result || this.view.rows.get(this.view.id)?.dead) return false
-    if (!a || this.closed || !this.view.id || this.view.pending.length>=4) return false
-    if (a>=3) {
+    if (!a || this.closed || !this.view.id || (!lane && this.view.pending.filter(k=>!k.lane).length>=4)) return false
+    if (a===5) {
+      if(this.view.pending.filter(k=>k.lane===1).length>=12 && value!==0)return false
+    } else if (a>=3) {
       const me=this.view.rows.get(this.view.id)
-      if (!me || this.view.time(t)<Math.max(me.shieldEnd,a===3?me.fireReady:me.blockReady)) return false
-      if (this.view.pending.some(k=>k.action===a)) return false
+      if (!me || this.view.time(t)<Math.max(me.shieldEnd,a===4?me.blockReady:me.fireReady)) return false
+      if (this.view.pending.some(k=>k.action===a || a!==4 && (k.action===3||k.action===6))) return false
     } else if (a===2) {
       if (t-this.lastBoost < 250) return false
       this.lastBoost=t
@@ -432,11 +459,11 @@ export class Game {
     }
     this.seq=(this.seq+1)%999999
     if (this.local) {
-      if (!this.local.command(this.localP,a,this.seq)) return false
+      if (!this.local.command(this.localP,lane?[a,value]:a,this.seq)) return false
     } else if (this.status==='live' && this.ws?.readyState===1) {
-      this.ws.send(codes[kind]+this.seq)
+      this.ws.send(lane?(lane===1?'A':'G')+this.seq+','+Math.round(value*(lane===1?100:1000)):codes[kind]+this.seq)
     } else return false
-    this.view.pending.push({seq:this.seq,action:a,tick:this.view.time(t)})
+    this.view.pending.push({seq:this.seq,lane,action:a,value,tick:this.view.time(t)})
     return true
   }
   advancePractice(t) {

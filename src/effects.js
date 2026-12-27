@@ -1,6 +1,6 @@
 import * as T from 'three'
 
-// Shared solid geometry for map structures and short-lived rider barricades.
+// Short-lived rider barricades. Static architecture lives in district.js.
 // The sensor stripes are rendered in metres so scaled models don't stretch.
 export function effects(scene,colors){
   const box=new T.BoxGeometry()
@@ -10,7 +10,7 @@ export function effects(scene,colors){
       varying vec3 p,n,paint,size;
       void main(){
         vec4 w=instanceMatrix*vec4(position,1.);
-        size=vec3(instanceMatrix[0].x,instanceMatrix[1].y,instanceMatrix[2].z);
+        size=vec3(length(instanceMatrix[0].xyz),instanceMatrix[1].y,length(instanceMatrix[2].xyz));
         p=position*size;paint=instanceColor;n=normal;
         gl_Position=projectionMatrix*viewMatrix*w;
       }`,
@@ -36,26 +36,28 @@ export function effects(scene,colors){
   const walls=new T.InstancedMesh(box,wallShader,48)
   const beam=new T.InstancedMesh(box,new T.MeshBasicMaterial({toneMapped:false,depthWrite:false,transparent:true,blending:T.AdditiveBlending}),144)
   const rich=colors.map(x=>new T.Color(x)),lamps=colors.map(x=>new T.Color(x).convertLinearToSRGB())
-  const steel=['#efabff','#83f1ff','#ff883a'].map(x=>new T.Color(x).convertLinearToSRGB())
   for(const mesh of [walls,beam]){
     mesh.visible=false;mesh.frustumCulled=false;mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);scene.add(mesh)
   }
   beam.renderOrder=3
-  let latest=[],map=-1,blocks=null
+  let latest=[],blocks=null
   const transform=new T.Object3D(),color=new T.Color(),white=new T.Color('#ffffff')
   return (f,t)=>{
-    if(!f){beam.visible=walls.visible=false;latest.length=0;return}
+    if(!f){beam.visible=walls.visible=false;latest.length=0;blocks=null;return}
     wallShader.uniforms.clock.value=t
-    if(map!==f.map||blocks!==f.blocks){
-      map=f.map;blocks=f.blocks
+    if(blocks!==f.blocks){
+      blocks=f.blocks
       let i=0
-      const wall=(x,z,w,d,h,c)=>{
-        if(i>=48)return
-        walls.setMatrixAt(i,transform.matrix.makeScale(w,h,d).setPosition(x,h/2,z))
-        walls.setColorAt(i++,c)
+      for(const b of blocks||[]){
+        if(i>=48)break
+        const dx=b.x2-b.x,dz=b.z2-b.z
+        transform.position.set((b.x+b.x2)/2,1.18,(b.z+b.z2)/2)
+        transform.rotation.set(0,Math.atan2(dx,dz),0)
+        transform.scale.set(.77,2.36,Math.hypot(dx,dz)+.77)
+        transform.updateMatrix()
+        walls.setMatrixAt(i,transform.matrix)
+        walls.setColorAt(i++,lamps[b.color])
       }
-      for(const [x,z,w,d] of f.obstacles||[])wall(x,z,w,d,3.4,steel[map]||steel[0])
-      for(const b of blocks||[])wall((b.x+b.x2)/2,(b.z+b.z2)/2,Math.abs(b.x2-b.x)+.77,Math.abs(b.z2-b.z)+.77,2.36,lamps[b.color])
       walls.visible=i>0;walls.count=i;walls.instanceMatrix.needsUpdate=true
       if(i)walls.instanceColor.needsUpdate=true
     }
@@ -77,8 +79,23 @@ export function effects(scene,colors){
           color.copy(s===.42?white:rich[e.color]).multiplyScalar((s===3?.25:1.75)*k)
           beam.setMatrixAt(i,transform.matrix);beam.setColorAt(i++,color)
         }
-        if(hit){
-          const d=.89*k
+        // The beam is hitscan. A bright moving core and the ignition
+        // flare read separately even when the Pulse trigger is held.
+        if(i<=141){
+          const advance=Math.min(1,.18+age*3.6)
+          transform.position.set(x+dx*advance,1.15,z+dz*advance)
+          transform.scale.set(.24*k,.24*k,Math.min(3,len*.16))
+          transform.updateMatrix()
+          beam.setMatrixAt(i,transform.matrix)
+          beam.setColorAt(i++,white)
+          if(age<.44){
+            const r=(.44-age)*.41
+            beam.setMatrixAt(i,transform.matrix.makeScale(r,r,r).setPosition(x,1.15,z))
+            beam.setColorAt(i++,rich[e.color])
+          }
+        }
+        if(hit&&i<144){
+          const d=.38*k
           beam.setMatrixAt(i,transform.matrix.makeScale(d,d,d).setPosition(x2,1.14,z2))
           beam.setColorAt(i++,white)
         }

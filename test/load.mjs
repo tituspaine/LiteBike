@@ -159,11 +159,17 @@ try {
   // Spread commands over time instead of sending every turn on the same tick.
   let seq=0
   timers.push(setInterval(()=>{
-    for(let i=seq%20;i<N;i+=20) {
+    for(let i=seq%5;i<N;i+=5) {
       const ws=clients[i]
       if(ws.readyState!==1) continue
-      const direction=((seq+i)%17===0) ? 'B' : (Math.random()<.5 ? 'L' : 'R')
-      ws.send(direction+(seq%100000))
+      const frame=Math.floor(seq/5)+i
+      const pulse=frame%9
+      const ticket=seq%100000+1
+      if(pulse===0)ws.send('B'+ticket)
+      else if(pulse===1||pulse===4)ws.send('A'+ticket+','+(frame%2===0?-60:68))
+      else if(pulse===3||pulse===7)ws.send('A'+ticket+',0')
+      else if(pulse===6)ws.send((Math.random()<.5?'L':'R')+ticket)
+      else ws.send('G'+ticket+','+((frame*855)%4000))
       sent++
     }
     ++seq

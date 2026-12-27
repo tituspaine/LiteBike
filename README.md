@@ -1,6 +1,6 @@
 # Biker Lite
 
-[Biker Lite](https://bikerlite.com/) · [Cloudflare direct link](https://lightbike.tituspainework.workers.dev/) · Orendrix Arcade
+[Biker Lite](https://bikerlite.com/) · [Cloudflare direct link](https://lightbike.tituspainework.workers.dev/)
 
 Ride in landscape. Each rider has a unique trail color. Riding across your own trail clears it and starts a fresh one. You can also safely clear a teammate’s trail by crossing it, shooting it or hitting that rider with a shot. An enemy trail, shot, solid obstacle, arena boundary or hostile barrier can take a life. A three-second countdown and short shield protect each return.
 
@@ -11,13 +11,19 @@ Ride in landscape. Each rider has a unique trail color. Riding across your own t
 - **Race.** The total clock runs for three minutes, including five-second intermissions. A solo round goes to the first rider with five KOs or the last one standing. Teams win rounds by scoring eight KOs or exhausting the opposition’s twelve lives. The round standings show the leader and each rider’s results. Lives and trails reset for the next round.
 - **Finish.** Round wins decide the match. Team ties use objective points, then team KOs. Solo ties use total KOs, then fewer deaths. The individual podium uses KOs, then fewer deaths, then rounds won. It shows the top three, or both riders in a duel. The MVP replay reconstructs a real knockout from movement and impact data, favoring streaks, speed and close passes. No knockout means no replay. The next match starts after twelve seconds.
 
+## Showroom
+
+Swipe across the lobby bike to rotate it. Drag up or down to adjust elevation. Tap the bike or select **360°** to inspect the full model. Pinch or use the wheel to zoom. Use Pause spin for a fixed angle. Arrow keys adjust the angle and Escape returns to the lobby. The 2D fallback shows a still bike.
+
 ## Controls
 
 | Action | Phone or tablet | Desktop |
 | --- | --- | --- |
-| Turn 90° | Touch the outer third on either side or swipe across the middle | A / D, arrow keys or click either side |
+| Free steering | Drag horizontally on the left, then lift to keep that heading | Hold A or D |
+| Turn 90° | Tap either outer third or swipe across the middle | Arrow keys |
 | Boost | Swipe up in the middle or tap the boost meter | Space or left Shift |
-| Shoot | Double-tap the middle or tap the crosshair | E |
+| Aim and shoot | Drag on the right, or drag the crosshair | Point and hold the mouse button |
+| Forward fire | Hold the crosshair or double-tap the middle | Hold E |
 | Barrier | Swipe down in the middle or tap the wall | R |
 | Camera | Camera button | C |
 | Chat, friends and voice | Chat button | F |
@@ -25,7 +31,7 @@ Ride in landscape. Each rider has a unique trail color. Riding across your own t
 | Mute | Speaker | M |
 | Menu | Three bars | Esc |
 
-The default **Instant turns** control responds as soon as your thumb lands in an outer third of the screen. Choose **Swipe anywhere** in Settings to start a gesture anywhere on the road. The boost meter is at the lower left. You can hide rider names to keep the horizon clear.
+Use both thumbs together. Your left thumb controls how tightly you turn. The right controls your firing direction. Drag up to shoot ahead in chase view, down to shoot behind. In tactical view, up aims north. **Swipe anywhere** in Settings enables classic swipe controls. Drag the fire button for free aim in either setting. The boost meter is at the lower left. You can hide rider names to keep the horizon clear.
 
 **Graphics** starts in Auto, which adjusts resolution as you ride. Try Performance for a lower graphics load or Detail for a sharper picture. The in-game menu shows measured frame rate, connection details and the client build number. The Home Screen version requests a standalone landscape window. Your profile is local, so switching browser contexts may start a separate profile.
 
@@ -33,17 +39,19 @@ The arena continues while the menu is open. Practice runs the simulation locally
 
 ## Loadout
 
-All guns are available free. Shots travel straight and stop at cover. Friendly hits clear a trail without scoring. Spawn shields prevent firing and protect the rider. Barriers deploy behind the bike, last five seconds, and recharge in ten. Your own barrier can knock you out. Your teammates can ride through it.
+All guns are available free. You can fire in any direction while moving. Rear shots pass through your own trail. Enemy trails and solid cover block fire. Friendly hits clear a trail without scoring. Spawn shields prevent firing and protect the rider. Barriers deploy behind the bike, last five seconds, and recharge in ten. Your own barrier can knock you out. Your teammates can ride through it.
 
 | Gun | Reach | Recharge | Fire |
 | --- | ---: | ---: | --- |
-| Pulse | 52 m | 2.4 s | Single beam with a one-metre margin |
-| Lance | 90 m | 4.6 s | Precise long shot |
-| Scatter | 34 m | 3.4 s | Three rays |
+| Pulse | 52 m | 0.16 s | Rapid beam with a one-metre margin |
+| Lance | 90 m | 0.52 s | Precise long shot |
+| Scatter | 34 m | 0.34 s | Three rays |
 
 Overclock reduces range and recharge time by 20%. Focus Lens increases both by 20%. Each upgrade costs 50 earned credits for all weapons. Ranked uses stock tuning and equal bike stats.
 
 ## Ways to play
+
+The three districts have the same playable width at a given player count. Duels span 160 m, 2v2 spans 190 m and full matches span 220 m. The base boost lasts about 2 s in Easy, 1.67 s in standard modes, 1.4 s in Fast and 1.16 s in Hyper. Boost and weapon timings round to whole simulation ticks.
 
 | Mode | Goal |
 | --- | --- |
@@ -99,7 +107,7 @@ npm run load -- 36 15 multiplayer
 npm run load -- 24 12 hardpoint
 ```
 
-The simulation in `src/sim.js` resolves simultaneous moves before committing positions, checks both cells of a boosted move, and tracks owned cells so it can erase a wall without scanning the map. `src/arena.js` sends a shared journal of changes. `src/net.js` projects straight-line motion and reconciles predicted turns. The renderer builds the bikes, light walls and scenery procedurally.
+The simulation in `src/sim.js` resolves simultaneous moves before committing positions, checks both cells of a boosted move, and tracks owned cells so it can erase a wall without scanning the map. `src/arena.js` sends a shared journal of changes. `src/net.js` predicts curved travel and reconciles independently acknowledged steering, aiming and quick turns. The renderer builds the bikes, light walls and scenery procedurally.
 
 ## Cloudflare
 

@@ -1,11 +1,11 @@
+import {dx,dz,wrap,turnRate,bearing,coord,bridge} from './heading.js'
 import { Combat,choice,gun } from './combat.js'
 import {MAPS,beginMatch,stepPregame,castVote,removeVoter,matchPacket} from './prematch.js'
 
-// Authority shared by the Durable Object and offline practice. Distances are
-// metres. A normal tick advances one lattice point, a boost advances two,
-// resolving each crossing separately, including head-on ties.
-export const HZ = 30, SPEED = 30, BOOST_SPEED = 60, BOOST_TIME = .8, RECHARGE = 5
-export const SHIELD = 1.5, HEAT = 180, MIN_SIZE = 164, MAX_SIZE = MIN_SIZE, CAPACITY = 6
+// The Durable Object and offline practice use the same continuous positions.
+// Sweep every metre of travel, including both metres during a boost.
+export const HZ = 30, SPEED = 30, BOOST_SPEED = 60, BOOST_TIME = 1.65, RECHARGE = 5
+export const SHIELD = 1.5, HEAT = 180, MIN_SIZE = 110, MAX_SIZE = MIN_SIZE, CAPACITY = 6
 export const DX = [0, 1, 0, -1], DZ = [-1, 0, 1, 0]
 export const RESPAWN = 3, LIVES = 4, TEAM_LIVES = 12, BREAK = 5, PODIUM = 12
 export const SOLO_TARGET = 5, TEAM_TARGET = 8
@@ -17,10 +17,10 @@ const teamPace={hz:HZ,shield:SHIELD,boost:BOOST_TIME,recharge:RECHARGE,turnMs:10
 export const MODES = {
   hardpoint:teamPace,ctf:teamPace,frontline:teamPace,war:teamPace,
   ranked:{hz:HZ,shield:SHIELD,boost:BOOST_TIME,recharge:RECHARGE,turnMs:105,botStep:4},
-  easy:{hz:20,shield:1.9,boost:1,recharge:5,turnMs:105,botStep:7},
+  easy:{hz:20,shield:1.9,boost:2,recharge:5,turnMs:105,botStep:7},
   multiplayer:{hz:HZ,shield:SHIELD,boost:BOOST_TIME,recharge:RECHARGE,turnMs:105,botStep:4},
-  fast:{hz:43,shield:1.45,boost:.7,recharge:4.5,turnMs:82,botStep:4},
-  hyper:{hz:57,shield:1.3,boost:.6,recharge:4,turnMs:64,botStep:3}
+  fast:{hz:43,shield:1.45,boost:1.4,recharge:4.5,turnMs:82,botStep:4},
+  hyper:{hz:57,shield:1.3,boost:1.15,recharge:4,turnMs:64,botStep:3}
 }
 export function modeOf(value) { return typeof value==='string' && Object.hasOwn(MODES,value) ? value : 'multiplayer' }
 const NAMES = ['Quill','Static','Mono','Kenji','Switch','Echo','Rook','Cipher','Nova','Orion','Rae','Taro','Mika','Iris','Akira','Arc','Volt','Vega','Lynx','Zero','Halo','Vex']
@@ -61,9 +61,9 @@ function standing(p) {
   return {id,name,color,model,kit,team,kos,deaths,streak,matchKos,matchDeaths,roundWins,points:matchKos}
 }
 function motion(p) {
-  const m=[p.id,p.x,p.z,p.dir,p.t0,p.x0,p.z0,p.shieldEnd,p.boostEnd,p.ready,p.kos,p.deaths,p.streak,p.ack]
+  const m=[p.id,coord(p.x),coord(p.z),p.dir,p.t0,coord(p.x0),coord(p.z0),p.shieldEnd,p.boostEnd,p.ready,p.kos,p.deaths,p.streak,p.ack]
   if (p.rating!==undefined) m.push(p.rating,p.duel,p.duelDeaths,p.rivalId,p.wins)
-  m.push(p.matchKos,p.matchDeaths,p.roundWins,p.fireReady,p.blockReady)
+  m.push(p.matchKos,p.matchDeaths,p.roundWins,p.fireReady,p.blockReady,p.steerSeq,p.fireSeq,p.steer)
   return m
 }
 function fresh() { return {add:[],remove:[],lines:[],events:[],clears:[]} }
@@ -103,7 +103,7 @@ export class World {
     this.result=null
     this.restartAt=0
     this.vacancies=[]
-    this.size=MIN_SIZE
+    this.size=MIN_SIZE-15*((CAPACITY-this.capacity)/2)
     this.width=2*this.size+1
     this.owners=new Int32Array(this.width*this.width)
     this.blocked=new Uint8Array(this.owners.length)
@@ -111,7 +111,7 @@ export class World {
     this.setupObjective()
   }
   vote(p,id) {return castVote(this,p,id)}
-  index(x,z) { return (z + this.size)*this.width+x+this.size }
+  index(x,z) { return (Math.round(z)+this.size)*this.width+Math.round(x)+this.size }
   alive(p) { return p.lives>0 && !p.respawnTick }
   // A rider owns at most one entry per occupied board cell. Reclaiming an
   // owner's wall is proportional to their trail, never to the entire map.
@@ -133,7 +133,7 @@ export class World {
     while(used.has(color)) color=(color+1)%6
     const p = {id,name:alias,color,bot,model:cleanModel(model),kit:cleanStyle(kit),
       weapon:bot ? id%3 : choice(weapon),tuning:this.ranked ? 0 : choice(tuning),
-      fireReady:0,blockReady:0,matchKos:0,matchDeaths:0,roundWins:0,
+      fireReady:0,blockReady:0,steer:0,steerSeq:0,fireSeq:0,matchKos:0,matchDeaths:0,roundWins:0,
       kos:0,deaths:0,streak:0,ack:0,queue:[],lastTurn:-999,cells:[],respawnTick:0}
     p.stats=tune(this.mode,p.model)
     p.team=this.objective ? (cleanSide(side) || (this.riders.size%2+1)) : 0
@@ -365,7 +365,7 @@ export class World {
         randomInt(2*this.size-32) - this.size + 16
       const z = randomInt(2*this.size-32) - this.size + 16
       let dir = this.objective ? (p.team===1 ? 1 : 3) : randomInt(4)
-      if (x * DX[dir] + z * DZ[dir] > this.size - 135) dir = (dir + 2) % 4
+      if (x * DX[dir] + z * DZ[dir] > 0) dir = (dir + 2) % 4
       const sx=x+DX[dir]*shield, sz=z+DZ[dir]*shield
       if (Math.abs(sx)>=this.size-8 || Math.abs(sz)>=this.size-8) continue
       // Shields ignore trails but never pass through structural cover.
@@ -384,7 +384,7 @@ export class World {
       if (score>best) {best=score;p.x=x;p.z=z;p.dir=dir}
       if (score>=2*this.hz+16) break
     }
-    if (!Number.isFinite(best)) { p.x=p.team===2?140:-140;p.z=0;p.dir=p.team===2?3:1 }
+    if (!Number.isFinite(best)) { p.x=(p.team===2?1:-1)*Math.floor(.86*this.size);p.z=0;p.dir=p.team===2?3:1 }
     p.respawnTick=0
     p.shieldEnd = (this.pregame?this.startAt:this.tick) + shield
     p.t0 = p.shieldEnd
@@ -393,6 +393,7 @@ export class World {
     p.boostEnd = 0
     p.ready = this.tick
     p.lastTurn = -999
+    p.steer=0;p.aim=p.nextAim=null
     if (p.queue.length) p.ack = p.queue[p.queue.length-1][1]
     p.queue.length = 0
     p.streak = 0
@@ -403,17 +404,16 @@ export class World {
     return !!(id && p?.team && id!==p.id && this.riders.get(id)?.team===p.team)
   }
   sweep(p,t) {
-    this.clearTrail(p)
+    if (p.cells.length) this.clearTrail(p)
     p.x0=p.x;p.z0=p.z;p.t0=t
     this.dirty.add(p)
   }
   ray(x,z,d,limit,own=0) {
-    const dx = DX[d], dz = DZ[d]
-    let key = this.index(x,z)
-    const inc = dx + this.width * dz
+    const vx=dx(d),vz=dz(d)
     const rider=this.riders.get(own)
     for (let n=1; n<=limit; ++n) {
-      x += dx; z += dz; key += inc
+      x+=vx;z+=vz
+      const key=this.index(x,z)
       if (Math.abs(x)>=this.size || Math.abs(z)>=this.size || this.blocked[key]) return n-1
       const block=this.combat.cells.size && this.combat.cells.get(key), trail=this.owners[key]
       if ((block && !this.teammate(rider,block)) || (trail && trail!==own && !this.teammate(rider,trail))) return n-1
@@ -422,14 +422,15 @@ export class World {
   }
   driveBot(p) {
     if (this.tick<p.shieldEnd-5 || this.tick<p.nextThink) return
+    if (p.steer) this.command(p,[5,0])
     // React on a human-scale cadence, not to every simulation tick. Slight
     // differences in timing and preferred cutting distances prevent convoys.
     const easy=this.mode==='easy', hz=this.hz
-    const think=easy ? .35 : hz>32 ? .16 : .21
+    const think=easy ? .35 : hz>32 ? .14 : .185
     p.nextThink=this.tick+Math.max(3,Math.round(hz*think*(.8+Math.random()*.55)))
     const speed=this.tick<p.boostEnd ? 2 : 1
     const gap=this.ray(p.x,p.z,p.dir,72,p.id)
-    const brake=Math.ceil(hz*think*1.18)*speed
+    const brake=Math.ceil(hz*think*1.45)*speed
     const left=this.ray(p.x,p.z,(p.dir+3)%4,60,p.id)
     const right=this.ray(p.x,p.z,(p.dir+1)%4,60,p.id)
     const safe=Math.max(6,brake)
@@ -446,19 +447,22 @@ export class World {
       const distance=Math.abs(x)+Math.abs(z)
       // An approaching rider or a carrier is a better cutting opportunity
       // than a closer bike already moving away from us.
-      const away=x*DX[q.dir]+z*DZ[q.dir]
+      const away=x*dx(q.dir)+z*dz(q.dir)
       const goal=o?.flags[p.team-1]?.carrier===q.id || p.rivalId===q.id
       const cost=(distance+.5*away)*(goal ? .48 : q.id===p.hunt ? .78 : 1)
       if (cost<best) {best=cost;target=q}
     }
     if (target && this.tick>=p.shieldEnd && (target.bot || this.tick>target.shieldEnd+hz)) {
       const ox=target.x-p.x,oz=target.z-p.z
-      const fwd=ox*DX[p.dir]+oz*DZ[p.dir], side=Math.abs(ox*DZ[p.dir]-oz*DX[p.dir])
+      const fwd=ox*dx(p.dir)+oz*dz(p.dir), side=Math.abs(ox*dz(p.dir)-oz*dx(p.dir))
       const g=gun(p.weapon,p.tuning)
-      const aim=side<=g.width || p.weapon===2 && side===Math.round(fwd*.2)
-      if (this.tick>=p.fireReady && aim && fwd>0 && fwd<=g.range && fwd<=gap+1 && Math.random()<(easy ? .08 : .35)) {
-        this.command(p,3)
-        return
+      const distance=Math.hypot(ox,oz)
+      const aim=bearing(ox,oz)
+      const linedUp=fwd>0 && side<1.1
+      if (this.tick>=p.fireReady && distance<=g.range &&
+          Math.random()<(easy ? .01 : linedUp ? .075 : .015) &&
+          this.ray(p.x,p.z,aim,Math.floor(distance),p.id)>=distance-2) {
+        this.command(p,[6,wrap(aim+(Math.random()-.5)*(easy ? .18 : .075))])
       }
       if (this.tick>=p.blockReady && fwd<-12 && fwd>-55 && side<8 && Math.random()<(easy ? .06 : .22)) {
         this.command(p,4)
@@ -480,21 +484,40 @@ export class World {
       const reach=Math.abs(x)+Math.abs(z)
       const lead=Math.min(65,Math.round(reach*.58)+5)
       const ahead=Math.min(lead,this.ray(target.x,target.z,target.dir,lead,target.id))
-      x+=DX[target.dir]*ahead;z+=DZ[target.dir]*ahead
+      x+=dx(target.dir)*ahead;z+=dz(target.dir)*ahead
     } else {
       x=-p.x;z=-p.z
       radius=25
     }
-    const forward=x*DX[p.dir]+z*DZ[p.dir], cross=x*DX[(p.dir+1)%4]+z*DZ[(p.dir+1)%4]
+    const forward=x*dx(p.dir)+z*dz(p.dir),cross=x*dx(p.dir+1)+z*dz(p.dir+1)
     const toward=cross>0 ? 1 : -1, lane=toward===1 ? right : left
+    // Bend into an intercept when there is enough room. Keep the sharp
+    // turn for hazards and late evasive maneuvers.
+    if (forward>0 && Math.abs(cross)>6 && gap>safe+7 && lane>safe && Math.random()<.22) {
+      const rate=Math.atan2(cross,forward)*2/Math.PI/((p.nextThink-this.tick)*turnRate(hz))
+      this.command(p,[5,Math.round(100*Math.max(-1,Math.min(1,rate)))/100])
+      return
+    }
     if (forward<radius || Math.abs(cross)>forward*1.8+15 || Math.random()<.045) {
       if (lane>safe && Math.abs(cross)>radius*.5) {this.command(p,toward);return}
       if (forward<0 && Math.max(left,right)>safe) {this.command(p,left>right ? -1:1);return}
     }
-    if (!easy && p.ready<=this.tick && gap>hz*.75 && forward>12 && Math.random()<.38)
+    if (!easy && p.ready<=this.tick && gap>Math.min(64,hz*1.55) && forward>25 && Math.random()<.17)
       this.command(p,2)
   }
   command(p,action,seq=0) {
+    // Independent latest-value channels prevent rapid fire or high-rate
+    // steering samples from slowing a turn or filling the discrete queue.
+    if (Array.isArray(action)) {
+      const [kind,value]=action
+      if (action.length!==2 || !Number.isFinite(value) || (kind!==5 && kind!==6)) return false
+      if (kind===5 ? Math.abs(value)>1 : value<0 || value>=4) return false
+      if (this.pregame || this.result || !this.alive(p)) return true
+      if (kind===5) {p.steer=value;p.steerSeq=seq}
+      else {p.nextAim=value;p.fireSeq=seq}
+      this.dirty.add(p)
+      return true
+    }
     if (p.queue.length >= 4 || ![-1,1,2,3,4].includes(action)) return false
     // A late input from the preceding life is valid traffic but must never
     // leak across a countdown into the next bike's steering queue.
@@ -504,13 +527,15 @@ export class World {
   }
   seal(p) {
     if (this.tick <= p.t0 || (p.x0===p.x && p.z0===p.z)) return
-    const line = [p.id,p.color,p.t0,this.tick,p.x0,p.z0,p.x,p.z]
+    const line = [p.id,p.color,p.t0,this.tick,coord(p.x0),coord(p.z0),coord(p.x),coord(p.z)]
     this.history.push(line)
     this.changes.lines.push(line)
   }
   prepare(p) {
     if (p.bot) this.driveBot(p)
     p.use=0
+    p.aim=p.nextAim
+    p.nextAim=null
     p.cause='wall'
     let change = this.tick===p.boostEnd
     if (p.queue.length && (this.tick - p.lastTurn >= (this.mode==='easy' ? 2 : TURN_DELAY) || p.queue[0][0] >= 2)) {
@@ -525,10 +550,14 @@ export class World {
           change = true
         }
       } else {
-        p.dir = (p.dir + action + 4) % 4
+        p.dir=wrap(p.dir+action)
         p.lastTurn = this.tick
         change = true
       }
+    }
+    if (p.steer) {
+      p.dir=wrap(Math.round((p.dir+p.steer*turnRate(this.hz))*1e6)/1e6)
+      change=true
     }
     if (change) {
       this.seal(p)
@@ -539,43 +568,70 @@ export class World {
     p.steps = this.tick < p.boostEnd ? 2 : 1
     p.crash = false
   }
+  touches(p,key,substep) {
+    if (this.blocked[key]) return true
+    const block=this.combat.cells.size && this.combat.cells.get(key)
+    const owner=this.owners[key]
+    if (block && !this.teammate(p,block)) {
+      p.cause='block'
+      p.killer=block===p.id ? 0 : block
+    } else if (owner && !this.teammate(p,owner) && owner!==p.id) {
+      p.cause='trail'
+      p.killer=owner
+    } else {
+      if (owner===p.id) {
+        // A fractional step may still occupy the same cell as the last
+        // sample. The local brush footprint isn't a loop crossing.
+        const n=p.cells.length
+        if (n>3 && key!==p.cells[n-1] && key!==p.cells[n-2] && key!==p.cells[n-3]) p.loop=true
+      } else if (owner) {
+        if (p.sweep && p.sweep!==owner) p.sweep2=owner
+        else p.sweep=owner
+      }
+      return false
+    }
+    p.hitAt=substep
+    return true
+  }
+  reserve(p,key) {
+    const other=this.targets.get(key)
+    if (!other) this.targets.set(key,p)
+    else if (!other.crash && this.teammate(p,other.id)) {
+      this.sweeps.add(other)
+      this.sweeps.add(p)
+    } else {
+      for (const q of this.running) {
+        if (q.arrival===key || q.middle===key) q.crash=true
+        if (q===p) break
+      }
+    }
+  }
   move(substep) {
     this.targets.clear()
     this.sweeps.clear()
     for (const p of this.running) {
-      p.arrival=-1
-      p.sweep=0
+      p.arrival=p.middle=-1
+      p.sweep=p.sweep2=0
+      p.loop=false
       if (p.crash || p.steps <= substep) continue
-      const x = p.x + DX[p.dir], z = p.z + DZ[p.dir]
-      p.nx = x; p.nz = z; p.killer = 0
-      if (Math.abs(x)>=this.size || Math.abs(z)>=this.size || this.blocked[this.index(x,z)]) { p.crash=true; continue }
-      if (p.ghost) continue
-      const key = this.index(x,z)
-      const placed=this.combat.cells.get(key)
-      const block=this.teammate(p,placed) ? 0 : placed
-      const owner=this.owners[key]
-      if (this.teammate(p,owner)) p.sweep=owner
-      if (block || owner && owner!==p.id && !p.sweep) {
-        p.crash=true
-        p.cause=block ? 'block' : 'trail'
-        p.killer=block===p.id ? 0 : block || this.owners[key]
-        p.hitAt=substep
-      } else {
-        // Resolve simultaneous arrivals before committing any moves. No first
-        // mover advantage. Head-on ties award no KO to either rider.
-        const other = this.targets.get(key)
-        p.arrival=key
-        if (!other) this.targets.set(key,p)
-        else if (!other.crash && this.teammate(p,other.id)) {
-          this.sweeps.add(other)
-          this.sweeps.add(p)
-        } else {
-          for (const q of this.running) {
-            if (q.arrival===key) q.crash=true
-            if (q===p) break
-          }
-        }
+      const x=p.x+dx(p.dir),z=p.z+dz(p.dir)
+      p.nx=x;p.nz=z;p.killer=0
+      if (Math.abs(x)>=this.size || Math.abs(z)>=this.size) { p.crash=true; continue }
+      const key=this.index(x,z)
+      const middle=bridge(this,p.x,p.z,x,z)
+      if (p.ghost) {
+        if (this.blocked[key] || middle>=0 && this.blocked[middle]) p.crash=true
+        continue
       }
+      if (middle>=0 && this.touches(p,middle,substep) || this.touches(p,key,substep)) {
+        p.crash=true
+        continue
+      }
+      // Commit only after checking every swept cell for simultaneous
+      // arrivals, including two diagonals that cross between sample points.
+      p.arrival=key;p.middle=middle
+      if (middle>=0) this.reserve(p,middle)
+      this.reserve(p,key)
     }
     // Photograph impacts before a crash or self-clear erases a wall.
     for (const victim of this.running) if (victim.crash && victim.killer && victim.hitAt===substep) {
@@ -586,19 +642,18 @@ export class World {
       if (p.crash || p.steps <= substep) continue
       p.x=p.nx; p.z=p.nz
       if (p.sweep) this.sweeps.add(this.riders.get(p.sweep))
+      if (p.sweep2) this.sweeps.add(this.riders.get(p.sweep2))
       if (!p.ghost) {
-        const key = this.index(p.x,p.z)
-        // The shield can end on another wall. Begin on the first free
-        // cell instead of rendering two differently owned lines on one cell.
-        if (!p.cells.length || this.owners[key]===p.id) {
-          if (p.cells.length) this.clearTrail(p)
-          p.x0=p.x;p.z0=p.z
-          p.t0=this.tick+(substep+1)/p.steps
-          this.dirty.add(p)
+        if (!p.cells.length || p.loop) {
+          this.sweep(p,this.tick+(substep+1)/p.steps)
+        } else if (p.middle>=0 && this.owners[p.middle]!==p.id) {
+          this.owners[p.middle]=p.id
+          p.cells.push(p.middle)
         }
-        // The intersection is the new trail's first solid cell too.
-        this.owners[key]=p.id
-        p.cells.push(key)
+        if (this.owners[p.arrival]!==p.id) {
+          this.owners[p.arrival]=p.id
+          p.cells.push(p.arrival)
+        }
       }
     }
     // Resolve all friendly crossings together. A new brush starts at
@@ -611,7 +666,7 @@ export class World {
   sample() {
     if (this.tape.length && Math.floor(this.tick*8/this.hz)===Math.floor((this.tick-1)*8/this.hz)) return
     const riders=[]
-    for (const p of this.riders.values()) if (this.alive(p)) riders.push([p.id,p.x,p.z,p.dir])
+    for (const p of this.riders.values()) if (this.alive(p)) riders.push([p.id,coord(p.x),coord(p.z),p.dir])
     this.tape.push({tick:this.tick,riders})
     if (this.tape.length>25) this.tape.shift()
   }
@@ -632,9 +687,9 @@ export class World {
       roster.push([p.id,p.name,p.color,p.model,p.kit,p.team])
       if (!this.alive(p)) continue
       const px=p.steps>substep ? p.nx : p.x, pz=p.steps>substep ? p.nz : p.z
-      riders.push([p.id,px,pz,p.dir])
+      riders.push([p.id,coord(px),coord(pz),p.dir])
       if (p.cells.length && p.t0<hit)
-        trails.push([p.id,p.color,p.x0,p.z0,px,pz,seconds(p.t0),duration])
+        trails.push([p.id,p.color,coord(p.x0),coord(p.z0),coord(px),coord(pz),seconds(p.t0),duration])
     }
     frames.push({t:duration,riders})
     // Keep recent walls in the scene plus the exact lethal segment,
@@ -648,14 +703,15 @@ export class World {
       if (trails.length>=127 && fatal) break
     }
     if (fatal) trails.push(fatal)
-    killer.best={value,clip:{id,victim:victim.id,x,z,duration,frames,trails,roster,map:this.map,
+    killer.best={value,clip:{id,victim:victim.id,x:coord(x),z:coord(z),duration,frames,trails,roster,map:this.map,size:this.size,
       cause:victim.cause,...this.combat.replay(start,this.hz)}}
   }
   freeze(p,erase=false) {
     if (erase) this.clearTrail(p)
     else if (this.alive(p)) this.seal(p)
     p.x0=p.x;p.z0=p.z;p.t0=this.tick
-    p.boostEnd=p.shieldEnd=0
+    p.boostEnd=p.shieldEnd=p.steer=0
+    p.aim=p.nextAim=null
     if(p.queue.length) p.ack=p.queue[p.queue.length-1][1]
     p.queue.length=0
     this.dirty.add(p)
@@ -719,7 +775,7 @@ export class World {
       } else p.lives=Math.max(0,p.lives-1)
       p.respawnTick=p.lives ? this.tick+RESPAWN*this.hz : 0
       if (p.rivalId) p.duelDeaths++
-      this.changes.events.push({type:'crash',cause:p.cause,id:p.id,x:p.nx,z:p.nz,color:p.color,
+      this.changes.events.push({type:'crash',cause:p.cause,id:p.id,x:coord(p.nx),z:coord(p.nz),color:p.color,
         name:p.name,killer:killer?.id || 0,killerName:killer?.name || ''})
     }
     let remaining=0,top=0

@@ -2,7 +2,7 @@
 // put each face halfway between two board cells. Leave a full lane behind
 // every spawn, across midfield, and through both moving Frontline posts.
 const mirror=(x,z,w,d)=>[[x,z,w,d],[-x,z,w,d],[x,-z,w,d],[-x,-z,w,d]]
-export const MAPS=[
+const plans=[
   {id:0,name:'Nova City',obstacles:[
     ...mirror(59,43,17,17), ...mirror(109,128,19,19)
   ]},
@@ -14,6 +14,21 @@ export const MAPS=[
     ...mirror(79,118,53,9), [0,133,15,29],[0,-133,15,29]
   ]}
 ]
+// Scale the whole plan together for smaller groups. Collision cells, the
+// studio map previews, the minimap and the 3D street meshes use this layout.
+const layouts=new Map()
+export function obstaclesFor(id,size=110){
+  if(!Number.isInteger(id)||!plans[id])return []
+  const key=size*4+id
+  if(!layouts.has(key)){
+    const s=size/164
+    const odd=n=>2*Math.round((n*s-1)/2)+1
+    const pos=v=>Math.sign(v)*Math.round(Math.abs(v)*s)
+    layouts.set(key,plans[id].obstacles.map(([x,z,w,d])=>[pos(x),pos(z),odd(w),odd(d)]))
+  }
+  return layouts.get(key)
+}
+export const MAPS=plans.map(m=>({...m,obstacles:obstaclesFor(m.id)}))
 export const VOTE_SECONDS=6, INTRO_SECONDS=4.5, COUNTDOWN_SECONDS=3
 
 function setMap(w,id){
@@ -21,7 +36,7 @@ function setMap(w,id){
   w.map=id
   w.mapDirty=true
   w.blocked.fill(0)
-  w.obstacles=MAPS[id].obstacles
+  w.obstacles=obstaclesFor(id,w.size)
   for(const [x,z,width,depth] of w.obstacles){
     const first=w.index(x-(width-1)/2,z-(depth-1)/2)
     for(let i=0;i<depth;i++){

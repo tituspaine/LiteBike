@@ -1,4 +1,4 @@
-import {MAPS} from './prematch.js'
+import {obstaclesFor} from './prematch.js'
 
 // Orthographic broadcast camera. Everything is drawn from the recorded heat,
 // including the endpoints and creation times of walls that existed off camera.
@@ -8,7 +8,7 @@ const clamp=x=>Math.min(1,Math.max(0,x))
 const mix=(a,b,t)=>a+(b-a)*t
 const tau=Math.PI*2, yaw=-.44, pitch=.52, rise=Math.sqrt(1-pitch*pitch)
 const headings=Array.from({length:4},(_,i)=>[Math.cos(yaw+i*tau/4),Math.sin(yaw+i*tau/4)])
-const forward=dir=>headings[(dir+4)%4]
+const forward=dir=>headings[(dir+4)%4]||[Math.cos(yaw+dir*tau/4),Math.sin(yaw+dir*tau/4)]
 
 function surface(width,height=width){
   const el=document.createElement('canvas')
@@ -122,10 +122,15 @@ function setup(canvas,clip){
     for(const [, ,x,z,X,Z,start,stop] of paths.get(id)||[]){
       if(t<start||t>=stop)continue
       const s=(t-start)/(stop-start)
-      return [id,mix(x,X,s),mix(z,Z,s),X>x?1:X<x?3:Z>z?2:0]
+      return [id,mix(x,X,s),mix(z,Z,s),(Math.atan2(X-x,z-Z)*4/tau+4)%4]
     }
     if(t>=b.t)return q
     const dx=q[1]-p[1],dz=q[2]-p[2]
+    if(!Number.isInteger(p[3])||!Number.isInteger(q[3])){
+      const s=clamp((t-a.t)/(b.t-a.t))
+      const yaw=((q[3]-p[3]+6)%4)-2
+      return [id,p[1]+dx*s,p[2]+dz*s,(p[3]+s*yaw+4)%4]
+    }
     const dist=Math.abs(dx)+Math.abs(dz)
     if(!dist)return q
     const d=dist*clamp((t-a.t)/(b.t-a.t))
@@ -254,7 +259,7 @@ export function drawHighlight(canvas,clip,seconds){
   shine.addColorStop(0,'#9061ed50');shine.addColorStop(.52,'#4e3e8a19');shine.addColorStop(1,'#02041170')
   c.fillStyle=shine;c.fillRect(0,0,w,h)
   const accent=['#ff9566','#88cfff','#ff7256'][clip.map]
-  for(const [x,z,width,depth] of MAPS[clip.map]?.obstacles||[]){
+  for(const [x,z,width,depth] of obstaclesFor(clip.map,clip.size)){
     cover(c,X(x,z),Y(x,z),width,depth,ax,ay,bx,by,k,accent)
   }
   const wall=k*1.51
@@ -283,8 +288,10 @@ export function drawHighlight(canvas,clip,seconds){
   for(const b of clip.blocks||[]){
     if(t<b.t||t>=b.end)continue
     const x=(b.x+b.x2)/2,z=(b.z+b.z2)/2
-    cover(c,X(x,z),Y(x,z),Math.abs(b.x-b.x2)+1,Math.abs(b.z-b.z2)+1,
-      ax,ay,bx,by,k,palette[b.color],true)
+    const len=Math.hypot(b.x2-b.x,b.z2-b.z)||1
+    const u=(b.x2-b.x)/len,v=(b.z2-b.z)/len
+    cover(c,X(x,z),Y(x,z),len+1,1,
+      ax*u+bx*v,ay*u+by*v,bx*u-ax*v,by*u-ay*v,k,palette[b.color],true)
   }
   const visible=[]
   for(const [id,col] of roster){
@@ -293,7 +300,7 @@ export function drawHighlight(canvas,clip,seconds){
     if(!pos)continue
     const x=X(pos[1],pos[2]),y=Y(pos[1],pos[2])
     if(x< -k*4||x>w+k*4||y< -k*4||y>h+k*4)continue
-    visible.push({x,y,col,dir:(pos[3]-bearing+4)%4})
+    visible.push({x,y,col,dir:Math.round(((pos[3]-bearing+4)%4)*10)%40/10})
   }
   visible.sort((a,b)=>a.y-b.y)
   for(const {x,y,col,dir} of visible){

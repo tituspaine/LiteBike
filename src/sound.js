@@ -27,10 +27,12 @@ export class Motor{
   update(m,t){
     if(!this.osc||this.muted||m.dead||m.speed===0)return
     const v=m.boost>0?1:0
-    this.osc.forEach((o,i)=>o.frequency.setTargetAtTime((58+Math.sin(t*2)*1.5+v*39)*(1<<i)+i,this.c.currentTime,.135))
-    this.wind.gain.setTargetAtTime(v?.135:.018,this.c.currentTime,.18)
+    const load=Math.abs(m.steering||0)
+    const rpm=40+Math.min(33,m.speed/(1+v)*.6)+Math.sin(t*2)*1.5+v*39+load*6
+    this.osc.forEach((o,i)=>o.frequency.setTargetAtTime(rpm*(1<<i)+i,this.c.currentTime,.12))
+    this.wind.gain.setTargetAtTime(v?.114:.018+load*.027,this.c.currentTime,.18)
   }
-  fx(kind){
+  fx(kind,pan=0,volume=1){
     if(!this.c||this.muted)return
     const c=this.c,t=c.currentTime
     if(['pulse','lance','scatter','block','burnout'].includes(kind)){
@@ -38,19 +40,35 @@ export class Motor{
         pulse:[1120,110,.21,.105,.095],lance:[2250,91,.42,.095,.15],
         scatter:[520,56,.34,.095,.31],block:[330,59,.27,.093,.08],burnout:[74,227,.65,.083,.20]
       }[kind]
+      // Give a shot its azimuth in the listener's current view. Reuse
+      // the noise sample with varied offsets for repeated trigger pulls.
+      let out=this.bus
+      if(pan&&c.createStereoPanner){
+        out=c.createStereoPanner()
+        out.pan.value=Math.max(-1,Math.min(1,pan))
+        out.connect(this.bus)
+      }
       const impact=kind==='scatter'||kind==='lance'
       const s=c.createOscillator(),src=c.createBufferSource(),crunch=c.createBiquadFilter()
       s.type=kind==='burnout'?'sawtooth':'triangle'
-      s.frequency.setValueAtTime(freq,t);s.frequency.exponentialRampToValueAtTime(end,t+d)
+      s.frequency.setValueAtTime(freq*(.969+Math.random()*.062),t);s.frequency.exponentialRampToValueAtTime(end,t+d)
       src.buffer=this.noise;crunch.type=kind==='burnout'?'bandpass':'lowpass'
       crunch.frequency.setValueAtTime(impact?6700:2200,t);crunch.frequency.exponentialRampToValueAtTime(kind==='burnout'?3800:160,t+d)
       const envelope=(src,g,decay)=>{
         const vol=c.createGain()
-        vol.gain.setValueAtTime(.0001,t);vol.gain.exponentialRampToValueAtTime(g,t+.008);vol.gain.exponentialRampToValueAtTime(.0001,t+decay)
-        src.connect(vol);vol.connect(this.bus)
+        vol.gain.setValueAtTime(.0001,t);vol.gain.exponentialRampToValueAtTime(g*volume,t+.005);vol.gain.exponentialRampToValueAtTime(.0001,t+decay)
+        src.connect(vol);vol.connect(out)
       }
       src.connect(crunch);envelope(crunch,noise,d);envelope(s,gain,d)
-      s.start();src.start();s.stop(t+d);src.stop(t+d)
+      if(kind!=='burnout'){
+        const kick=c.createOscillator()
+        kick.type='sine'
+        kick.frequency.setValueAtTime(impact?175:154,t)
+        kick.frequency.exponentialRampToValueAtTime(46,t+.14)
+        envelope(kick,impact?.23:.14,.17)
+        kick.start();kick.stop(t+.18)
+      }
+      s.start();src.start(t,Math.random());s.stop(t+d);src.stop(t+d)
       return
     }
     if(kind==='podium'||kind==='round'||kind==='start'){

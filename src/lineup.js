@@ -12,7 +12,7 @@ const el=(tag,cls,txt)=>{
 }
 const themes=['#ff86b6','#66edff','#ff9447']
 const tuning=['Stock','Overclock','Focus lens']
-const weapons=['Rapid straight shot','Precision beam','Three-way spread']
+const weapons=['Rapid pulses','Precision beam','Three-way spread']
 const layouts=['Eight city blocks','Ice channels','Reactor maze']
 
 export function loadout(profile,account,apply,ranked){
@@ -37,7 +37,7 @@ export function loadout(profile,account,apply,ranked){
     options('backdrops',MAPS.map(m=>m.name),bg,i=>bg=i)
     const current=gun(weapon,kit),cost=kit&&!unlocked.includes(kit)?50:0
     $('gunStats').textContent=current.range+' m range    /    '+current.cooldown+'s recharge    /    '+(ranked?'Ranked · Stock only':profile.credits+' CR')
-    $('gunHelp').textContent='Double-tap the center or press E to fire. Swipe down or press R to drop a five-second barrier behind you.'
+    $('gunHelp').textContent='Drag on the left to steer. Drag on the right to aim and fire, or point and hold with a mouse. Hold the crosshair or E for auto-fire.'
     $('saveGear').textContent=cost?(profile.credits<cost?'NEED '+(cost-profile.credits)+' MORE CR':'UNLOCK & EQUIP  ·  50 CR'):'EQUIP'
     $('saveGear').disabled=profile.credits<cost
     $('saveGear').onclick=()=>{
@@ -167,7 +167,7 @@ export function pregameUI({teamNames,bikes,motor}){
       if($('introNote').textContent!==n)$('introNote').textContent=n
     }else if(!counting){
       if(display.renderer){
-        if(render!==display.renderer){render=display.renderer;tunnel=arenaIntro(render)}
+        if(render!==display.renderer){render=display.renderer;tunnel=arenaIntro(render,display.scene?.environment)}
         tunnel(riders,t,opponents,COLORS)
       }
       const fade=Math.min(1,(duration-t)*5,.08+t*6)

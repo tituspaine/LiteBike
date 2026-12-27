@@ -1,0 +1,43 @@
+#profile{display:flex;align-items:center;gap:10px;min-height:36px;font:700 14px var(--ui);letter-spacing:.08em;line-height:1;color:var(--paper)}
+#profile svg{color:var(--accent);width:19px!important;height:19px!important}
+#profile i{width:1px;height:13px;background:#ccd0f451;transform:skew(-16deg)}
+#profileXP{font-size:.9em;color:#cbcbe1}
+#viewBike{width:auto;padding:0 11px 0 8px;gap:5px;font:700 14px var(--ui);color:white}
+#viewBike svg{width:24px!important;height:26px!important;color:var(--accent)}
+#lobby .intro{pointer-events:none}
+body:not(.playing) #scene{cursor:grab;touch-action:none}
+body:not(.playing) #scene.dragging{cursor:grabbing}
+body:not(.playing) header,body:not(.playing) footer{pointer-events:none}
+header button{pointer-events:auto}
+body.inspecting :is(header,main,footer,#rewards,#veil){display:none}
+#showcase{position:absolute;inset:0;pointer-events:none;font-family:var(--ui);background:linear-gradient(#08071782,transparent 20%,transparent 75%,#060613b5);--sl:max(3vw,calc(env(safe-area-inset-left) + 8px));--sr:max(3vw,calc(env(safe-area-inset-right) + 8px));--st:max(4dvh,calc(env(safe-area-inset-top) + 7px));--sb:max(4dvh,calc(env(safe-area-inset-bottom) + 7px))}
+#studioTitle{position:absolute;top:var(--st);left:var(--sl);text-transform:uppercase;text-shadow:0 2px 9px #030213}
+#studioName{display:block;font-size:clamp(25px,5dvh,62px);letter-spacing:-.02em;line-height:1.1;font-weight:700;font-style:italic}
+#studioSpec{display:block;color:var(--accent);font-size:clamp(10px,1.4dvh,16px);letter-spacing:.16em;margin-top:.4em}
+#showcase button{font:700 14px var(--ui);height:clamp(40px,5.6dvh,54px);padding:0 1.1em;display:flex;align-items:center;gap:.5em;background:#08081ace;pointer-events:auto;border:1px solid #ffffff40;border-radius:7px}
+#showcase #viewDone{position:absolute;right:var(--sr);top:var(--st);background:var(--accent);color:#040510;border:none}
+#lens{display:flex;align-items:center;gap:6px;position:absolute;bottom:var(--sb);right:var(--sr)}
+#lens :is(#nearer,#farther){font-size:24px;padding:0;aspect-ratio:1;justify-content:center}
+#studioTip{position:absolute;left:var(--sl);bottom:calc(var(--sb) + 12px);font-size:clamp(10px,1.42dvh,16px);letter-spacing:.12em}
+#lens button:hover,#viewBike:hover{border-color:var(--accent)}
+#autoSpin{min-width:114px;justify-content:center}
+@media (orientation:landscape) and (max-height:580px){
+ #viewBike{padding:0 8px;gap:4px;font-size:13px}
+ #viewBike svg{width:20px!important}
+ #profile{font-size:12px;gap:7px}
+ #lobby #stage b:before{content:' ';display:inline-block;border-radius:50%;border:2px solid var(--accent);height:.54em;width:.54em;margin-right:.55em}
+ #studioTip{font-size:9px}
+}
+@media (max-width:748px){
+ #studioTip{display:none}
+ #profileXP,#profile i{display:none}
+ #viewBike svg{display:none}
+}
+@media (orientation:portrait){
+ #viewBike{padding:0 9px;font-size:12px}
+ #profile{font-size:12px;gap:7px}
+ #lens{right:50%;transform:translateX(50%)}
+ #studioTitle{max-width:63vw}
+ #studioSpec{font-size:10px}
+ #studioTip{display:block;bottom:calc(var(--sb) + 60px);text-align:center;right:var(--sr);font-size:9px}
+}

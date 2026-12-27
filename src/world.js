@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {district} from './district.js'
 
 function canvas(width, height) {
   const c = document.createElement('canvas')
@@ -153,21 +154,44 @@ function cityTexture(low) {
   return t
 }
 
-// A studio HDR-like lighting rig for brushed alloys, carbon, glass and paint.
+// Reflect a real range of radiance rather than clipping the softboxes to
+// white. PMREM filters this one equirectangular map by material roughness.
 function studioTexture(){
-  const c=canvas(768,384)
-  const g=c.createLinearGradient(0,0,0,384)
-  for(const [i,col] of [[0,'#f5f6ff'],[.14,'#9db3e4'],[.28,'#505c98'],[.38,'#33304c'],[.49,'#eb725c'],[.5,'#272034'],[.59,'#352e51'],[1,'#4e556d']])g.addColorStop(i,col)
-  c.fillStyle=g
-  c.fillRect(0,0,768,384)
-  for(const [x,y,w,h,col] of [[0,64,264,14,'#ffffff'],[250,104,102,38,'#fff5fc'],[410,53,317,11,'#ffffff'],
-    [19,115,136,40,'#c7ecff'],[166,101,10,66,'#efffff'],[468,130,26,141,'#beceff'],[608,79,10,136,'#ffffff'],[641,99,26,114,'#fff7f0'],[5,214,340,9,'#97afff'],[230,178,110,18,'#ffd1a3']]){
-    c.fillStyle=col
+  const width=512,height=256,c=canvas(width,height)
+  const g=c.createLinearGradient(0,0,0,height)
+  for(const [stop,col] of [
+    [0,'#99a3bc'],[.17,'#505a79'],[.32,'#242438'],[.428,'#40385c'],
+    [.48,'#98645f'],[.5,'#271c34'],[.61,'#0f0f17'],[.86,'#303649'],[1,'#464c67']
+  ])g.addColorStop(stop,col)
+  c.fillStyle=g;c.fillRect(0,0,width,height)
+  // Overhead banks, long side strips and narrow rim cards. Leave broad
+  // dark areas between them to give the visor and polished alloy edges.
+  const panels=[
+    [0,38,512,6,'#c8d4fa'],[18,53,105,20,'#fcffff'],[128,53,5,20,'#f1f5ff'],
+    [178,68,112,9,'#b3c8ff'],[318,42,95,23,'#fff5f1'],[418,42,62,23,'#f3f5ff'],
+    [7,90,70,4,'#8eaaff'],[45,78,6,59,'#f3feff'],[56,78,2,59,'#bfedff'],
+    [120,90,24,39,'#ffc092'],[169,76,8,64,'#919dfb'],[187,89,4,51,'#faeeff'],
+    [232,78,35,17,'#b3cfff'],[296,95,29,43,'#e3efff'],[331,88,6,52,'#f6fbff'],
+    [394,98,65,5,'#ffba90'],[457,78,11,65,'#a7bfff'],[475,78,3,65,'#f7fcff'],
+    [4,151,173,4,'#7694ec'],[236,148,110,6,'#949bd3'],[373,151,116,2,'#a08bd3']
+  ]
+  for(const [x,y,w,h,color] of panels){
+    c.fillStyle=color
     c.fillRect(x,y,w,h)
   }
-  const t=new T.CanvasTexture(c.canvas)
+  const rgba=c.getImageData(0,0,width,height).data
+  const lut=Uint16Array.from({length:256},(_,i)=>T.DataUtils.toHalfFloat(4.25*(i/255)**2.52))
+  const hdr=new Uint16Array(rgba.length)
+  for(let i=0;i<hdr.length;i+=4){
+    hdr[i]=lut[rgba[i]];hdr[i+1]=lut[rgba[i+1]];hdr[i+2]=lut[rgba[i+2]]
+    hdr[i+3]=0x3c00
+  }
+  const t=new T.DataTexture(hdr,width,height,T.RGBAFormat,T.HalfFloatType)
   t.mapping=T.EquirectangularReflectionMapping
-  t.colorSpace=T.SRGBColorSpace
+  t.colorSpace=T.LinearSRGBColorSpace
+  t.minFilter=t.magFilter=T.LinearFilter
+  t.flipY=true
+  t.needsUpdate=true
   return t
 }
 
@@ -286,14 +310,62 @@ void main(){
   gl_FragColor = vec4(palette(col),1.);
 }`
 
-const groundFragment = atm + /*glsl*/ `
+// Local contact shadows keep both tires planted, including on phones where
+// live directional shadow maps are disabled. The lamp pools rotate with the
+// bike while the platform, its trim and the skylight stay fixed in the world.
+const showroom = /*glsl*/ `
+uniform sampler2D road;
+vec3 street(vec3 col,vec2 p){
+  vec4 paint=texture2D(road,p/(2.*size)+.5);
+  float inside=1.-step(size,max(abs(p.x),abs(p.y)));
+  return mix(col,paint.rgb+.13*col,paint.a*inside);
+}
+uniform mat4 bikeSpace;
+uniform vec3 livery;
+uniform sampler2D mirror;
+uniform float hasMirror;
+vec3 showroomFloor(vec3 col,vec2 p,vec2 uv,float roughness,float streak){
+  vec2 b=(bikeSpace*vec4(p.x,0.,p.y,1.)).xz;
+  float r=length(p);
+  float aa=max(fwidth(r),.001);
+  if(r>5.4)return col;
+  float rim=abs(r-2.58);
+  float brushed=1.-smoothstep(.0,.025+aa,rim);
+  float plate=1.-smoothstep(2.55,2.6+aa,r);
+  col=mix(col,col*.76+vec3(.019,.025,.051),plate);
+  col+=vec3(.32,.42,.65)*(brushed*.68+.14*exp(-rim*15.));
+  col*=1.-.58*(1.-smoothstep(0.,.012+aa,abs(r-2.53)));
+  // Narrow, recessed running lights on the outer deck.
+  float arc=abs(fract(atan(p.x,p.y)*1.90986+.5)-.5);
+  float trim=1.-smoothstep(.0,.012+aa,abs(r-2.66));
+  col+=vec3(.48,.64,1.)*trim*(1.-smoothstep(.34,.38,arc))*.68;
+  vec2 contact=vec2(b.x,abs(b.y+.02)-1.36);
+  float tire=exp(-dot(contact*vec2(4.9,11.),contact));
+  col*=1.-.78*tire;
+  vec2 lamp=vec2(b.x,b.y+3.25);
+  vec2 tail=vec2(b.x,b.y-2.23);
+  float spill=exp(-dot(lamp*vec2(1.12,.72),lamp))*(1.-smoothstep(-2.65,-1.25,b.y));
+  col+=vec3(.45,.74,1.)*spill*(.145+.065*streak);
+  col+=vec3(1.,.075,.08)*.13*exp(-dot(tail*vec2(2.7,3.7),tail));
+  vec2 edges=vec2(abs(b.x)-.41,contact.y);
+  col+=livery*(.098+.042*streak)*exp(-dot(edges*vec2(5.,2.2),edges));
+  if(hasMirror>.5){
+    vec2 coords=uv+vec2(.027,.172)*roughness;
+    vec4 bike=texture2D(mirror,coords);
+    // The offscreen pass is linear. The ground shader emits display colors.
+    vec3 reflected=sqrt(max(vec3(0.),bike.rgb));
+    float amount=clamp(.51+.16*streak+.055*plate,.2,.78);
+    col=mix(col,reflected*.91+col*.13,bike.a*amount);
+  }
+  return col;
+}`
+
+const groundFragment = atm + showroom + /*glsl*/ `
 #include <common>
 #include <packing>
 #include <shadowmap_pars_fragment>
 varying vec3 vPos;
 varying vec4 vClip;
-uniform sampler2D mirror;
-uniform float hasMirror;
 float grid(vec2 s,float width){
   vec2 d=abs(fract(s+.5)-.5);
   vec2 f=max(fwidth(s),vec2(.00001));
@@ -334,7 +406,7 @@ void main(){
   float litsoft=grid(p/(menu>.5?7.6:15.)+.375*menu,.006);
   col *= 1.-(groove*.51+mesh*.15)*facing;
   col += vec3(.23,.21,.31)*max(0.,rim-groove)*facing;
-  col += (vec3(.365,.435,.77)*lit+vec3(.052,.083,.165)*litsoft)*mix(.8,.55,menu);
+  col += (vec3(.365,.435,.77)*lit+vec3(.052,.083,.165)*litsoft)*mix(.32,.55,menu);
   vec2 local=abs(fract(fine+.5)-.5);
   vec2 dd=abs(local-.036);
   float stud = (1.-smoothstep(.006,.011,length(dd)))*facing;
@@ -351,13 +423,9 @@ void main(){
     col *= 1.-.38*(1.-smoothstep(.006,.009,edge));
     col += vec3(.69,.63,1.)*exp(-215.*abs(edge-.006))*.27;
     col += vec3(.65,.75,1.)*exp(-1127.*abs(edge-.006))*dashes;
-    if(hasMirror>.5){
-      vec2 uv=vClip.xy/vClip.w*vec2(.5,-.5)+.5+vec2(offset*.058,offset*.31);
-      vec4 bike=texture2D(mirror,uv,1.0);
-      float reflectance=clamp(.49 + brush*.26 + brush2*.33,0.,1.);
-      col=mix(col,bike.rgb*.88+col*.09,bike.a*reflectance);
-    }
+    col=showroomFloor(col,p,vClip.xy/vClip.w*vec2(.5,-.5)+.5,offset,brush+brush2);
   } else {
+    col=street(col,p);
     float gap=size-max(abs(p.x),abs(p.y));
     float marks=step(.47,fract(dot(p,vec2(.24,.24))));
     col+=vec3(1.,.19,.08)*(exp(-.29*abs(gap))*.42+marks*exp(-5.*abs(gap-2.))*.57);
@@ -417,11 +485,10 @@ const mobileSky = panoramaAngle+/*glsl*/ `
     gl_FragColor=texture2D(panorama,vec2(angleUV(angle,scaleY),max(.003,h*1.9)));
   }`
 
-const mobileDeck=atm+panoramaAngle+/*glsl*/ `
+const mobileDeck=atm+panoramaAngle+showroom+/*glsl*/ `
   varying vec3 vPos;
   varying vec4 vClip;
-  uniform sampler2D panorama,mirror;
-  uniform float hasMirror;
+  uniform sampler2D panorama;
   float gridLine(vec2 d,vec2 footprint,float width) {
     vec2 line=1.-smoothstep(vec2(width),vec2(width)+footprint,d);
     return max(line.x,line.y);
@@ -449,16 +516,13 @@ const mobileDeck=atm+panoramaAngle+/*glsl*/ `
     float groove=gridLine(abs(fract(grid*4.+.5)-.5),fw*4.,.0031);
     float facing=1.-smoothstep(9.,94.,dist);
     col*=1.-.54*groove*facing;
-    col+=palette(vec3(.30,.34,.62))*(line+.14*gridLine(dd,fw,.005))*mix(1.,.64,menu)*(1.-smoothstep(65.,170.,dist));
+    col+=palette(vec3(.30,.34,.62))*(line+.14*gridLine(dd,fw,.005))*mix(.4,.64,menu)*(1.-smoothstep(65.,170.,dist));
     if(menu>.5){
       float dashes=step(.18,fract(a*23.5));
       col+=vec3(.68,.67,1.)*(.25*exp(-215.*abs(h-.006))+dashes*exp(-1127.*abs(h-.006)));
-      if(hasMirror>.5){
-        vec2 coords=vClip.xy/vClip.w*vec2(.5,-.5)+.5+vec2(warp*.047,warp*.27);
-        vec4 bike=texture2D(mirror,coords);
-        col=mix(col,bike.rgb*.83+col*.1,bike.a*(.5+brush*.29));
-      }
+      col=showroomFloor(col,p,vClip.xy/vClip.w*vec2(.5,-.5)+.5,warp,brush);
     }else{
+      col=street(col,p);
       float gap=abs(size-max(abs(p.x),abs(p.y)));
       float marks=step(.47,fract(dot(p,vec2(.24))));
       col+=vec3(1.,.19,.08)*(exp(-.29*gap)*.42+marks*exp(-5.*abs(gap-2.))*.57);
@@ -505,13 +569,15 @@ export function makeWorld(scene,renderer) {
   const mobile=low||navigator.maxTouchPoints>1||matchMedia('(pointer:coarse)').matches
   const city=cityTexture(mobile), studio=studioTexture(), grain=grainTexture()
   scene.environment=studio
-  scene.environmentIntensity=1.39
+  scene.environmentIntensity=1.08
   const u={
     city:{value:city},grain:{value:grain},time:{value:0},ahead:{value:new T.Vector2()},
     stage:{value:0},size:{value:220},menu:{value:1},scaleY:{value:1},base:{value:0},
-    mirror:{value:null},hasMirror:{value:0}
+    mirror:{value:null},hasMirror:{value:0},road:{value:null},
+    bikeSpace:{value:new T.Matrix4()},livery:{value:new T.Color()}
   }
   const cache=mobile?panorama(renderer,u):null
+  const streets=district(scene,mobile,u.road)
   u.panorama={value:cache?.texture||null}
   const sky=new T.Mesh(new T.BoxGeometry(1150,1150,1150),new T.ShaderMaterial({
     uniforms:u,side:T.BackSide,depthWrite:false,vertexShader:`
@@ -545,10 +611,10 @@ export function makeWorld(scene,renderer) {
   ground.frustumCulled=false
   ground.renderOrder=2
   const boundary=makeBoundary(u)
-  const fill=new T.HemisphereLight(0xe8eaff,0x594982,1.15)
-  const key=new T.DirectionalLight(0xe1edff,2.35)
+  const fill=new T.HemisphereLight(0xf3f6ff,0x786391,1.03)
+  const key=new T.DirectionalLight(0xe1edff,2.55)
   const sunset=new T.DirectionalLight(0xffad8c,3.6)
-  const edge=new T.DirectionalLight(0x7d89ff,3.0)
+  const edge=new T.DirectionalLight(0x92acff,2.8)
   key.position.set(-3,7,-4)
   sunset.position.set(6,3.5,4)
   edge.position.set(-1,2,6)
@@ -570,12 +636,13 @@ export function makeWorld(scene,renderer) {
   const reflectionPairs=[]
   mirrored.environment=studio
   mirrored.environmentIntensity=scene.environmentIntensity
-  mirrored.add(fill.clone(),sunset.clone(),edge.clone())
+  const sun2=sunset.clone(),edge2=edge.clone()
+  mirrored.add(fill.clone(),sun2,edge2)
   const key2=key.clone()
   key2.castShadow=false
   mirrored.add(key2)
-  let rt=null, hero=null, last=-1, paint, lastColor=-1, lastStage=-1
-  const lastTransform=new T.Matrix4(),lastProjection=new T.Matrix4()
+  let rt=null, hero=null, paint, lastColor=-1, lastStage=-1, cached=false, inMenu=false
+  const lastTransform=new T.Matrix4(),lastProjection=new T.Matrix4(),lastHero=new T.Matrix4()
   function reflect(group) {
     hero=group
     u.hasMirror.value=0
@@ -589,21 +656,30 @@ export function makeWorld(scene,renderer) {
       reflectionPairs.push([obj,mesh])
     })
     paint=reflectionPairs.find(([obj])=>obj.name?.endsWith(' neon'))?.[0].material?.color
-    last=-1
+    cached=false
   }
-  function renderMirror(camera,t) {
-    if(!hero||low)return
-    const color=paint?.getHex()||0
-    if(last>=0 && color===lastColor && lastStage===u.stage.value && lastProjection.equals(camera.projectionMatrix)){
-      if(lastTransform.equals(camera.matrixWorld)||t>=last&&t-last<(mobile?.23:.09)){
-        u.hasMirror.value=1
-        return
-      }
+  function renderMirror(camera) {
+    if(!hero)return
+    // The showroom can turn the entire parent group between frames without
+    // ever touching the camera. Update ancestors before inspecting the pose.
+    hero.updateWorldMatrix(true,false)
+    const changed=!cached||!lastHero.equals(hero.matrixWorld)
+    if(changed){
+      lastHero.copy(hero.matrixWorld)
+      u.bikeSpace.value.copy(lastHero).invert()
+      key.shadow.needsUpdate=true
     }
-    last=t
+    const color=paint?.getHex()||0
+    if(!changed && color===lastColor && lastStage===u.stage.value &&
+       lastTransform.equals(camera.matrixWorld) && lastProjection.equals(camera.projectionMatrix)){
+      u.hasMirror.value=1
+      return
+    }
+    cached=true
+    u.livery.value.setHex(color).convertLinearToSRGB()
     lastTransform.copy(camera.matrixWorld);lastProjection.copy(camera.projectionMatrix)
     lastColor=color;lastStage=u.stage.value
-    const side=mobile?320:renderer.domElement.width<850?384:640
+    const side=low?336:mobile?512:renderer.domElement.width<850?576:832
     const w=Math.ceil(Math.min(side,side*camera.aspect)), h=Math.ceil(Math.min(side,side/camera.aspect))
     if(!rt){
       rt=new T.WebGLRenderTarget(w,h,{generateMipmaps:!mobile,minFilter:mobile?T.LinearFilter:T.LinearMipmapLinearFilter})
@@ -615,7 +691,7 @@ export function makeWorld(scene,renderer) {
     eye.projectionMatrix.copy(camera.projectionMatrix)
     eye.projectionMatrix.elements[9]*=-1
     eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert()
-    hero.updateWorldMatrix(true,true)
+    hero.updateWorldMatrix(false,true)
     for(const [source,mesh] of reflectionPairs) {
       mesh.visible=source.visible
       mesh.matrix.copy(source.matrixWorld)
@@ -635,22 +711,28 @@ export function makeWorld(scene,renderer) {
     ground.position.set(camera.position.x,0,camera.position.z)
     camera.getWorldDirection(forward)
     const dir=u.ahead.value
-    if(menu)dir.set(forward.x,forward.z).normalize()
-    else dir.set(.86,.51).normalize()
+    dir.set(.86,.51).normalize()
     const proj=camera.projectionMatrix.elements
     const pitch=Math.asin(forward.y)
     u.size.value=size
-    u.base.value=menu?Math.min(-.03, Math.tan(pitch+Math.atan((.044+proj[9])/proj[5]))):0
+    u.base.value=menu?T.MathUtils.clamp(Math.tan(pitch+Math.atan((.044+proj[9])/proj[5])),-.24,-.03):0
     u.scaleY.value=menu?T.MathUtils.clamp(3.73/proj[5],.75,1.34):1.1
     u.time.value=t
     u.menu.value=menu?1:0
+    streets.update(u.stage.value,size,menu,camera,hero,t)
     cache?.update()
     sky.visible=menu||forward.y>-.99
     boundary.visible=!menu
     boundary.scale.set(size,1,size)
+    key.shadow.autoUpdate=!menu
+    if(menu!==inMenu){
+      inMenu=menu
+      cached=false
+      key.shadow.needsUpdate=true
+    }
     if(menu){
       key.target.position.set(0,0,0)
-      renderMirror(camera,t)
+      renderMirror(camera)
     } else {
       key.target.position.set(camera.position.x+forward.x*8,0,camera.position.z+forward.z*8)
       u.hasMirror.value=0
@@ -664,12 +746,13 @@ export function makeWorld(scene,renderer) {
     scene.remove(sky,ground,boundary,key,key.target,fill,sunset,edge)
     if(scene.environment===studio)scene.environment=null
     for(const mesh of [sky,ground,boundary]){mesh.material.dispose();mesh.geometry.dispose()}
-    cache?.dispose();city.dispose();grain.dispose();studio.dispose();key.shadow.dispose();rt?.dispose()
+    streets.dispose();cache?.dispose();city.dispose();grain.dispose();studio.dispose();key.shadow.dispose();rt?.dispose()
   }
   function setStage(i){
     u.stage.value=i
     sunset.color.set([0xffad8c,0x5befff,0xff6138][i])
-    edge.color.set([0x7d89ff,0x4fa5ff,0xffa03c][i])
+    edge.color.set([0x92acff,0x4fa5ff,0xffa03c][i])
+    sun2.color.copy(sunset.color);edge2.color.copy(edge.color)
   }
   return {update,reflect,dispose,setStage}
 }

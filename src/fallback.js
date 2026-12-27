@@ -168,6 +168,13 @@ export class Fallback {
       c.setLineDash([.81,.72]);c.stroke();c.setLineDash([])
     }
     c.globalAlpha=1;c.lineCap='round'
+    if(f.aim!=null&&!me.dead){
+      const a=f.aim*pi/2
+      c.save();c.translate(me.x,me.z);c.rotate(a)
+      c.strokeStyle='#ffffffcf';c.lineWidth=1.4/zoom;c.setLineDash([.8,.65])
+      c.beginPath();c.moveTo(0,-3);c.lineTo(0,-22);c.stroke();c.setLineDash([])
+      c.beginPath();c.arc(0,-22,6/zoom,0,2*pi);c.stroke();c.restore()
+    }
     for(const {shot,time} of this.shots){
       for(const [x,z,x2,z2,hit] of shot.rays)
         tracer(c,shot.weapon,colors[shot.color],x,z,x2,z2,Math.max(1.4,3.8/zoom),t-time,hit)

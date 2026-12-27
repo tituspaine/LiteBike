@@ -101,3 +101,18 @@
  #hud #riderHint{font-size:9px;max-width:40vw;line-height:1.3}
  .ballot small{font-size:10px}
 }
+
+/* Analog controls only appear under a moving thumb. */
+#hud .stick{position:absolute;top:0;left:0;width:86px;height:86px;border-radius:50%;border:1px solid #ffffff66;
+ background:radial-gradient(circle,#080b2099 2%,#070a1e38 63%,#dae4ff20);box-shadow:0 2px 12px #04051966;
+ color:var(--accent);margin:-43px;pointer-events:none}
+#hud .stick i{position:absolute;border:2px solid currentColor;background:#111124b0;box-shadow:inset 0 0 0 2px #141120,0 0 8px #090719;
+ top:50%;left:50%;margin:-14px;width:28px;height:28px;border-radius:50%}
+#hud .stick:before{content:'';position:absolute;left:7%;top:50%;height:1px;width:86%;background:#fff6}
+#hud #aiming:after{content:'';position:absolute;top:7%;left:50%;width:1px;height:86%;background:#fff6}
+#hud #aiming i{background:var(--accent);border:5px solid #070712}
+#hud #steering{height:48px;border-radius:24px;margin-top:-24px}
+#hud #fire:not(.charged) svg{opacity:.65}
+#hud #fire b{font-size:10px;top:-13px}
+#hud #fire:active{box-shadow:0 0 16px #fff5,inset 0 0 12px var(--accent)}
+body.playing #scene{cursor:crosshair;touch-action:none}
