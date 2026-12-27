@@ -159,6 +159,14 @@ export class Social {
     this.chip.id='crewBadge'
     this.chip.hidden=true
     this.hideMic=()=>{ if (document.hidden && this.s) this.mute(this.s) }
+    this.newNetwork=()=>{if(this.s?.phase==='connected')this.recover(this.s,300)}
+    window.addEventListener('online',this.newNetwork)
+    let route=navigator.connection?.type
+    this.routeChanged=()=>{
+      const next=navigator.connection?.type
+      if(next&&route!==next){route=next;this.newNetwork()}
+    }
+    navigator.connection?.addEventListener?.('change',this.routeChanged)
     document.addEventListener('visibilitychange',this.hideMic)
     document.head.append(this.sheet)
     document.body.append(this.dialog,this.chip)
@@ -180,8 +188,21 @@ export class Social {
     const peers=me?frame.players.filter(p=>!p.bot&&p.id!==me.id).sort((a,b)=>a.id-b.id):[]
     const changed=this.me?.id!==me?.id || this.people.length!==peers.length || peers.some((p,i)=>p.id!==this.people[i]?.id)
     const ended=this.s && (!me || this.me?.id!==me.id || !peers.some(p=>p.id===this.s.peer.id))
+    const same=this.me?.id===me?.id
     this.me=me
     this.people=peers
+    const s=this.s
+    if(ended&&me&&same&&frame.players.some(p=>p.id===s.peer.id&&p.bot))return this.suspend()
+    if(!ended&&s?.waitingPeer){
+      clearTimeout(s.waitTimer);s.waitingPeer=false
+      if(s.resumeMuted){
+        s.resumeMuted=false
+        this.feedback('Microphone paused during reconnect. Tap the mic to talk.')
+      }
+      if(!this.healthy(s)||s.recovering||s.initiator&&s.refreshAt&&s.refreshAt+630000<=Date.now())this.recover(s,100)
+      else this.recovered(s)
+      this.badge()
+    }
     if (ended) this.finish('The other rider left the arena.',false)
     else if (changed && !this.s && this.dialog.open && !this.history) this.listRiders()
   }
@@ -197,6 +218,8 @@ export class Social {
   destroy() {
     if (this.game) this.game.onsignal=null
     this.finish('',true)
+    window.removeEventListener('online',this.newNetwork)
+    navigator.connection?.removeEventListener?.('change',this.routeChanged)
     document.removeEventListener('visibilitychange',this.hideMic)
     this.voiceBar?.remove()
     this.dialog.remove()
@@ -209,7 +232,9 @@ export class Social {
     const words=[]
     if(s?.phase==='invite') words.push(s.peer.alias+' • Invite')
     if(this.hudMic)this.hudMic.hidden=this.dialog.open || s?.phase!=='connected'
-    if(s?.sound) words.push('VOICE ON')
+    if(this.callState)this.callState.textContent=s?.waitingPeer?'Waiting for rider…':s?.recovering?'Restoring connection…':s?.route==='relay'?'Encrypted  /  Cloudflare relay':s?.route==='direct'?'Encrypted  /  Direct':'Encrypted  /  WebRTC'
+    if(s?.waitingPeer||s?.recovering)words.push('RECONNECTING')
+    else if(s?.sound)words.push('VOICE ON')
     if(this.unread) words.push(this.unread+' new')
     this.chip.textContent=words.join('  ·  ')
     this.chip.hidden=this.dialog.open || !words.length
@@ -223,7 +248,7 @@ export class Social {
     if(s) {
       if(s.phase==='connected') this.cooldown=0
       if(signal) this.send(s,'end')
-      clearTimeout(s.tid)
+      clearTimeout(s.tid);clearTimeout(s.waitTimer);clearTimeout(s.retry);clearTimeout(s.refresh)
       this.mute(s)
       if(s.audio) {s.audio.pause();s.audio.srcObject=null;s.audio.remove()}
       s.dc?.close()
@@ -278,17 +303,46 @@ export class Social {
     if(p.type==='busy' && s.phase==='waiting')return this.finish('That rider is busy. Try again shortly.',false)
     if(p.type==='end') return this.finish(s.phase==='connecting'?unavailable:s.phase==='waiting'?'Invite declined.':'The other rider closed the link.',false)
     if(p.type==='ok' && s.phase==='waiting') return this.connect(s,true)
-    if(p.type==='sdp' && s.phase==='connecting' && !s.gotSDP && typeof p.sdp==='string') {
-      s.gotSDP=true
-      this.remote(s,p.sdp).catch(()=>{if(this.s===s) this.finish(unavailable)})
+    if(!s.pc||!['connecting','connected'].includes(s.phase))return
+    if(p.type==='retry'&&s.initiator&&s.phase==='connected'){
+      this.recover(s,100)
+      return
     }
+    if(p.type!=='sdp'||typeof p.sdp!=='string'||p.sdp.length>16384)return
+    const round=p.round??1
+    if(!Number.isSafeInteger(round)||round<=0||round<=(s.received||0)||
+        (s.initiator?round!==s.round:round>(s.received||0)+4))return
+    // Keep the authenticated data channel and the same DTLS identity on a
+    // network change. Only the original caller creates restart offers.
+    if(s.remoteFingerprint&&fp(p)!==s.remoteFingerprint)return
+    s.received=round
+    s.descriptions=(s.descriptions||Promise.resolve()).then(async()=>{
+      await s.ready
+      if(this.s!==s)return
+      await this.remote(s,p.sdp,round)
+    }).catch(()=>{if(this.s===s)this.finish(unavailable)})
+  }
+  async configure(s){
+    // Refresh credentials only when a call needs a new lease. Both peers
+    // keep their current media flowing until the ICE restart completes.
+    if(s.refreshAt>Date.now())return
+    const servers=await this.game?.ice?.(s.peer.id,s.token)
+    if(s!==this.s||!servers?.length)return
+    const cfg=s.pc.getConfiguration()
+    try{
+      s.pc.setConfiguration({...cfg,iceServers:[...s.discovery,...servers]})
+      s.refreshAt=Date.now()+120000
+      clearTimeout(s.refresh)
+      if(s.initiator)s.refresh=setTimeout(()=>this.recover(s,0),750000)
+    }catch{} // Discovery can still establish a direct connection.
   }
   async connect(s,initiator) {
     if(this.s!==s) return
     this.phase(s,'connecting')
     try {
       s.initiator=initiator
-      const pc=s.pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.cloudflare.com:3478'}]})
+      s.discovery=[{urls:'stun:stun.cloudflare.com:3478'}]
+      const pc=s.pc=new RTCPeerConnection({iceServers:s.discovery,bundlePolicy:'max-bundle'})
       s.audio=el('audio')
       s.audio.muted=true
       s.audio.setAttribute('playsinline','')
@@ -297,42 +351,126 @@ export class Social {
       pc.ontrack=e=>{
         if(this.s===s && e.track.kind==='audio') s.audio.srcObject=new MediaStream([e.track])
       }
-      pc.onconnectionstatechange=()=>{
-        if(this.s===s && ['failed','closed'].includes(pc.connectionState)) this.finish(unavailable)
+      pc.oniceconnectionstatechange=pc.onconnectionstatechange=()=>{
+        if(this.s!==s)return
+        const states=[pc.connectionState,pc.iceConnectionState]
+        if(states.includes('closed'))return this.finish(unavailable)
+        if(states.includes('failed')||states.includes('disconnected')){
+          if(s.phase==='connected')this.recover(s,states.includes('failed')?100:1800)
+        }else if(states.includes('connected')||states.includes('completed')){
+          if(!s.waitingPeer)this.recovered(s)
+        }
       }
       if(initiator) {
         s.sender=pc.addTransceiver('audio',{direction:'sendrecv'}).sender
         this.wire(s,pc.createDataChannel('crew'))
-        await this.describe(s,await pc.createOffer())
       } else {
         pc.ondatachannel=e=>{if(this.s===s&&!s.dc&&e.channel.label==='crew') this.wire(s,e.channel);else e.channel.close()}
         if(!this.send(s,'ok')) throw Error()
       }
+      s.ready=this.configure(s)
+      await s.ready
+      if(initiator&&this.s===s)await this.offer(s)
     } catch {if(this.s===s) this.finish(unavailable)}
   }
-  async remote(s,sdp) {
+  async offer(s){
+    const pc=s.pc
+    if(pc.signalingState==='have-local-offer')await pc.setLocalDescription({type:'rollback'})
+    s.round=(s.round||0)+1
+    await this.describe(s,await pc.createOffer({iceRestart:s.round>1}),s.round)
+  }
+  async remote(s,sdp,round) {
     const pc=s.pc
     await pc.setRemoteDescription({sdp,type:s.initiator?'answer':'offer'})
+    s.remoteFingerprint=fp(pc.remoteDescription)
     if(!s.initiator && s===this.s) {
       const tr=pc.getTransceivers().find(t=>t.receiver.track.kind==='audio')
       tr.direction='sendrecv'
       s.sender=tr.sender
-      await this.describe(s,await pc.createAnswer())
+      if(round>1)await this.configure(s)
+      await this.describe(s,await pc.createAnswer(),round)
     }
+    if(this.s===s&&round>1&&this.healthy(s))this.recovered(s)
   }
-  async describe(s,desc) {
+  async describe(s,desc,round) {
     const pc=s.pc
     await pc.setLocalDescription(desc)
-    // Batch ICE candidates with SDP so the game forwards two setup messages.
-    if(pc.iceGatheringState!=='complete') await new Promise(resolve=>{
-      const timeout=setTimeout(resolve,3500)
-      pc.onicegatheringstatechange=()=>{
-        if(pc.iceGatheringState==='complete') {clearTimeout(timeout);resolve()}
+    // Let TURN over TLS finish even if local candidates arrive immediately.
+    // Keep signaling batched, including on browsers with many interfaces.
+    if(pc.iceGatheringState!=='complete'||!/^a=candidate:/m.test(pc.localDescription.sdp)) await new Promise(resolve=>{
+      const done=()=>{
+        clearTimeout(timeout)
+        pc.removeEventListener('icegatheringstatechange',check)
+        resolve()
       }
+      const check=()=>{if(pc.iceGatheringState==='complete')done()}
+      const timeout=setTimeout(done,4000)
+      pc.addEventListener('icegatheringstatechange',check)
     })
     if(this.s!==s) return
     const sdp=pc.localDescription.sdp
-    if(!/^a=candidate:/m.test(sdp)||!this.send(s,'sdp',{sdp})) throw Error()
+    if(!/^a=candidate:/m.test(sdp)||!this.send(s,'sdp',{sdp,round})) throw Error()
+  }
+  healthy(s){
+    return ['connected','completed'].includes(s.pc.iceConnectionState)&&!['failed','disconnected'].includes(s.pc.connectionState)
+  }
+  suspend(){
+    const s=this.s
+    if(!s||s.waitingPeer)return
+    if(s.phase!=='connected')return this.finish('Connection interrupted.',false)
+    s.waitingPeer=true
+    if(s.track||s.request)s.resumeMuted=true
+    this.mute(s)
+    clearTimeout(s.retry);s.retry=null
+    s.waitTimer=setTimeout(()=>{if(this.s===s)this.finish('Rider disconnected.',false)},20000)
+    this.badge()
+  }
+  async checkRoute(s){
+    try{
+      const stats=await s.pc.getStats()
+      if(this.s!==s)return
+      let selected
+      stats.forEach(row=>{
+        if(row.type==='transport'&&row.selectedCandidatePairId)selected=stats.get(row.selectedCandidatePairId)
+        if(!selected&&row.type==='candidate-pair'&&row.nominated&&row.state==='succeeded')selected=row
+      })
+      if(!selected)return
+      const local=stats.get(selected.localCandidateId),remote=stats.get(selected.remoteCandidateId)
+      if(local&&remote){
+        s.route=local.candidateType==='relay'||remote.candidateType==='relay'?'relay':'direct'
+        this.badge()
+      }
+    }catch{} // Candidate details are optional in privacy-restricted browsers.
+  }
+  recovered(s){
+    clearTimeout(s.retry);s.retry=null;s.tries=0
+    if(s.phase==='connected')this.checkRoute(s)
+    if(s.recovering){
+      s.recovering=false
+      this.badge()
+      if(s.sound&&!this.profile.muted&&s.audio.paused)s.audio.play().catch(()=>{
+        if(this.s===s){s.audio.muted=true;s.sound=false;this.voice(s);this.feedback('Tap Listen to resume voice.')}
+      })
+    }
+  }
+  recover(s,delay){
+    if(this.s!==s||s.waitingPeer||s.retry||s.phase!=='connected')return
+    s.recovering=true
+    this.badge()
+    s.retry=setTimeout(async()=>{
+      if(this.s!==s||s.waitingPeer)return
+      if((s.tries||0)>=3)return this.finish('Voice link lost. Invite the rider again.')
+      s.tries=(s.tries||0)+1
+      try{
+        if(s.initiator){
+          await this.configure(s)
+          if(this.s===s&&!s.waitingPeer)await this.offer(s)
+        }else this.send(s,'retry')
+      }catch{} // A socket handoff can interrupt the offer. Retry below.
+      if(this.s!==s||s.waitingPeer||!s.recovering)return
+      s.retry=null
+      this.recover(s,6500)
+    },delay)
   }
   async keys() {
     if(!this.profile.crewKey) {
@@ -395,6 +533,7 @@ export class Social {
     s.friend=this.friends.find(f=>f.key===s.pub)
     s.log=s.friend?.log||[]
     this.phase(s,'connected',0)
+    this.checkRoute(s)
     this.confirmFriend(s)
     if(!this.dialog.open) this.notify('Connected to '+(s.friend?.label||s.peer.alias))
   }
@@ -402,7 +541,7 @@ export class Social {
     if(!s || s!==this.s || s.phase!=='connected')return
     if(s.track || s.request)return this.mute(s)
     if(this.profile.muted)return this.feedback('Turn sound on before enabling your microphone.')
-    if(s.busy || document.hidden)return
+    if(s.busy || document.hidden || s.waitingPeer)return
     s.busy=true
     const request=s.request={}
     this.voice(s)
@@ -845,7 +984,7 @@ export class Social {
       label()
       arena.append(this.status,this.game?row(this.filter,invites):row(invites),this.list)
       this.listRiders()
-      arena.append(el('p','Direct chat shares your network address with the rider. Cloudflare STUN helps you connect. Text and voice travel between devices.','hint'))
+      arena.append(el('p','Direct chat may reveal your network address to the rider. Cloudflare helps set up the encrypted link and may relay it.','hint'))
       saved.append(el('div','SAVED FRIENDS  /  '+this.friends.length,'eyebrow'))
       if(this.friends.length) {
         saved.append(el('p','Invite a friend’s current pilot number to reconnect. This browser checks their key.','hint'))
@@ -861,7 +1000,7 @@ export class Social {
     }
     const alias=s.peer.alias
     if(s.phase==='invite') {
-      root.append(el('p',alias+' invited you to a direct chat.'),el('p','Accepting shares your network address with this rider and uses Cloudflare STUN for discovery. Text and voice run directly between devices. Your microphone starts off.','hint'),
+      root.append(el('p',alias+' invited you to a direct chat.'),el('p','This rider may see your network address. Cloudflare helps connect you and may relay encrypted voice and chat. Your microphone starts off.','hint'),
         row(btn('Accept',()=>this.connect(s,false),'ok'),btn('Decline',()=>this.finish()),btn('Mute pilot',()=>this.ignore(s),'end compact')))
       return
     }
@@ -926,7 +1065,9 @@ export class Social {
     this.hearButton.setAttribute('aria-description','Listen to the other rider or mute them')
     const controls=row(this.micButton,this.hearButton,btn('Disconnect',()=>this.finish(),'end'))
     controls.classList.add('voice')
-    chat.append(form,controls,el('p','Closing this panel keeps voice active. Disconnect to end the call.','hint'))
+    this.callState=el('p','','hint')
+    this.callState.setAttribute('role','status')
+    chat.append(form,controls,this.callState,el('p','Closing this panel keeps voice active. Disconnect to end the call.','hint'))
     this.voice(s)
   }
 }

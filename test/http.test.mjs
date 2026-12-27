@@ -134,3 +134,42 @@ test('WWW and insecure apex links converge on the same profile origin',async()=>
     assert.equal(res.status,200)
   }
 })
+
+for(const mode of ['hardpoint','strike'])test(mode+' reserves a public player during network changes and rejects duplicate or stale claims',async t=>{
+  const join=async(room='',key='',error=0)=>{
+    const url=origin.replace('http:','ws:')+'/play?hold=1&mode='+mode+'&room='+room
+    const socket=new WebSocket(url,key?['bikerlite','resume.'+key]:[],{origin})
+    t.after(()=>socket.close(1000,'Leave match'))
+    const [data]=await once(socket,error?'close':'message',{signal:AbortSignal.timeout(4000)})
+    if(error){assert.equal(data,error);return}
+    return {socket,first:JSON.parse(data)}
+  }
+  const a=await join(),{room,resume,id}=a.first
+  assert.match(resume,/^[0-9a-f]{32}$/)
+  const b=await join(room)
+  assert.ok(!JSON.stringify(b.first).includes(resume))
+  const identity=packet=>packet.players?.find(q=>q.id===id)??packet.add.find(q=>q[0]===id)
+  const was=identity(a.first)
+  await join(room,resume,4009)
+  await join(room,'0'.repeat(32),4004)
+  a.socket.terminate()
+  for await(const [data] of on(b.socket,'message',{signal:AbortSignal.timeout(3000)})){
+    assert.ok(!String(data).includes(resume))
+    const row=identity(JSON.parse(data))
+    if(row?.bot||row?.[3])break
+  }
+  const others=await Promise.all(Array.from({length:4},()=>join(room)))
+  await join(room,'',4004)
+  const revived=await join(room,resume)
+  assert.equal(revived.first.id,id)
+  assert.equal(revived.first.room,room)
+  const now=identity(revived.first)
+  assert.equal(now.team??now[6],was.team??was[6])
+  assert.equal(now.color??now[2],was.color??was[2])
+  assert.equal(!!(now.bot??now[3]),false)
+  const rows=revived.first.players??revived.first.add
+  for(const team of [1,2])assert.equal(rows.filter(row=>(row.team??row[6])===team).length,3)
+  for(const {socket} of [revived,b,...others])socket.close(1000,'Leave match')
+  await once(revived.socket,'close')
+  await join(room,resume,4004)
+})

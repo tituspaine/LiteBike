@@ -8,6 +8,7 @@ import {RelayArt,aimRide} from './relay-art.js'
 import {hasTerrain} from './terrain.js'
 import {obscured} from './ordnance.js'
 import {deviceArt} from './device-art.js'
+import {markers} from './ground-markers.js'
 
 const PI=Math.PI,V=T.Vector3
 const red=0xff1938,white=0xeeffff,orange=0xff7026
@@ -30,17 +31,17 @@ function suit(scene,kit,keep,personal){
   a.group.traverse(o=>{if(o.geometry)keep.add(o.geometry)})
   a.group.add(mount);scene.add(a.group)
   a.group.scale.setScalar(.943)
-  let phase=0,velocity=0,last=-1,rider,slide=0,sprint=0
-  return {group:a.group,mount,pose(p,color,t,dt,kick,hero=false,style){
+  let phase=0,velocity=0,rider,slide=0,sprint=0,reload=0,far=false
+  const shell=new T.Mesh(kit[0].body,personal||kit[0].material)
+  mount.add(shell)
+  return {group:a.group,mount,pose(p,color,t,dt,kick,hero=false,style,distance=0){
     const item=kit[p.weapon]||kit[0]
-    if(last!==p.weapon){
-      mount.clear()
-      mount.add(new T.Mesh(item.body,personal||item.material))
-      last=p.weapon
-    }
     if(rider!==p.id){
-      rider=p.id;slide=+(p.slide>0);sprint=+!!p.sprint;velocity=0
+      rider=p.id;slide=+(p.slide>0);sprint=+!!p.sprint;velocity=reload=0
+      far=false
     }
+    far=distance>(far?6.5:8)
+    shell.geometry=far?item.distant:item.body
     slide=ease(slide,+(p.slide>0),37,dt)
     sprint=ease(sprint,+!!p.sprint,17,dt)
     const jump=T.MathUtils.smoothstep((p.y||0)-(p.floor||0),.023,.77)
@@ -48,9 +49,10 @@ function suit(scene,kit,keep,personal){
     velocity=ease(velocity,speed,slide>.01||jump?24:14,dt)
     phase+=dt*(6+velocity*(7.4+3.6*sprint))
     const step=Math.cos(phase*2)*velocity,breath=Math.sin(2.1*t)*.008
-    const pitch=p.pitch||0,reload=p.reload>0
+    const pitch=p.pitch||0
+    reload=ease(reload,+(p.reload>0),16,dt)
     mount.position.set(hero?.22:.13,1.537+breath+pitch*.24-.033*step-(hero?.074:0),-.408+.05*kick)
-    mount.rotation.set(pitch+kick*.109-(hero?.192:0)+(reload?.43:0),hero?.96:.04,(hero?.15:0)+(reload?.64:0),'YXZ')
+    mount.rotation.set(pitch+kick*.109-(hero?.192:0)+.33*reload,hero?.96:.04,(hero?.15:0)-.87*reload,'YXZ')
     const salute=style?.pose?(reduced?1:T.MathUtils.smoothstep(Math.cos(t*.82),-.18,.51)):0
     if(salute){
       mount.position.x+=.127*salute;mount.position.y-=.22*salute
@@ -60,7 +62,7 @@ function suit(scene,kit,keep,personal){
     mount.position.z+=.295*slide-.038*sprint
     mount.rotation.z+=.29*slide-.31*sprint
     mount.rotation.y+=.14*sprint
-    a.groundPose(color,phase,velocity,t,pitch,mount,item.support,p.side||0,hero,!!style?.suit,salute,slide,sprint,jump)
+    a.groundPose(color,phase,velocity,t,pitch,mount,item.support+(.145-item.support)*reload,p.side||0,hero,!!style?.suit,salute,slide,sprint,jump)
     this.group.position.set(p.x,p.y||0,p.z)
     this.group.rotation.y=hero?-.37+Math.sin(t*.38)*.1:-PI*.5*p.dir
   }}
@@ -70,13 +72,13 @@ export class GroundArt {
     this.renderer=renderer
     this.camera=new T.PerspectiveCamera(62,1,.044,520)
     this.camera.aimRide=aimRide
-    this.personal=finish()
+    this.personal=finish();this.resetPose()
     this.scene=new T.Scene()
     this.skies=sky(this.scene)
     this.keep=new Set()
     this.keep.add(this.personal)
     this.kit=arsenal()
-    for(const k of this.kit){this.keep.add(k.body);this.keep.add(k.material)}
+    for(const k of this.kit){this.keep.add(k.body);this.keep.add(k.distant);this.keep.add(k.material)}
     this.actors=[]
     this.fp=new T.Scene();this.lens=new T.PerspectiveCamera(59,1,.015,12)
     this.mount=new T.Group();this.fp.add(this.mount)
@@ -87,6 +89,13 @@ export class GroundArt {
     this.fx=bursts(this.scene)
     this.flash=puff(this.fp)
     this.stage=-1
+  }
+  resetPose(){
+    const u=this.personal.uniforms
+    u.cartridge.value.set(0,0,0);u.wrist.value.identity()
+    u.flash.value=u.bolt.value=0
+    u.fill.value.setRGB(1,1,1)
+    this.head=null;this.swayX=this.swayY=0
   }
   view(){
     this.renderer.getSize(size)
@@ -107,7 +116,7 @@ export class GroundArt {
     if(this.deck)this.deck.group.visible=false
     this.fx.clear()
     this.devices?.clear()
-    this.pilot.group.visible=true
+    this.pilot.group.visible=true;this.resetPose()
     this.pilot.pose({x:0,z:0,weapon},this.outfit(cosmetics),t,.016,0,true,cosmetics)
     c.position.set(-.4,1.26,-2.32);c.lookAt(0,wide?1.355:1.175,0)
     c.fov=wide?34:58;c.updateProjectionMatrix()
@@ -170,37 +179,76 @@ export class GroundArt {
       if(obscured(f.clouds,m,p))continue
       const same=m.team&&m.team===p.team
       const recoil=this.fx.recoil(p.id,t)
-      this.fx.marker(p,same,recoil)
+      this.fx.marker(p,same,recoil,elevated?f.map:null)
       if(p.bike)continue
       const a=this.actors[count]??(this.actors[count]=suit(this.scene,this.kit,this.keep))
       count++
       a.group.visible=true
-      a.pose(p,same?white:red,t,dt,recoil)
+      const distance=Math.hypot(p.x-c.position.x,p.z-c.position.z)
+      a.pose(p,same?white:red,t,dt,recoil,false,null,distance*(f.lowDetail?1.6:1)*(aiming?idx===3?.25:.61:1))
     }
     for(;count<this.actors.length;count++)this.actors[count].group.visible=false
     this.kick=Math.max(this.kick,this.fx.recoil(m.id,t))
     r.render(this.scene,c)
-    if(m.dead||zoomed||m.bike||m.transfer>0)return
+    if(m.dead||zoomed||m.bike||m.transfer>0){this.head=null;return}
     // Separate near-field pass prevents walls clipping through the receiver.
     // Dip on swap, bring the magwell into view and seat the new cell.
     if(idx!==this.selected){
       this.selected=idx
       this.lower=reduced?0:1
     }
-    const cycle=1-Math.min(1,(m.reload||0)/equipped(idx,m.mod).reload)
+    // Bridge the spaces between authoritative reload snapshots. A weapon
+    // switch, death or cancellation must immediately cancel the motion.
+    const remaining=m.reload||0
+    if(remaining&&this.head===m.id&&this.cell===idx&&remaining<=this.packetLoad){
+      this.clockLoad=Math.min(remaining,Math.max(0,remaining-.1,this.clockLoad-dt))
+    }else this.clockLoad=remaining
+    this.cell=idx;this.packetLoad=remaining
+    const cycle=1-Math.min(1,this.clockLoad/equipped(idx,m.mod).reload)
     this.lower*=Math.exp(-dt*11)
-    const hip=1-ads,load=m.reload>0?Math.min(1,cycle*7,m.reload*4):0
-    const seat=load*Math.sin(PI*cycle*3)
+    const hip=1-ads,smooth=T.MathUtils.smoothstep
+    // Ease the wrist off the barrel, release the cell, seat it, then tap
+    // the charging handle. Timings follow the actual magazine modifier.
+    const load=reduced?0:smooth(cycle,0,.21)*(1-smooth(cycle,.76,1))
+    const grip=smooth(cycle,.07,.29)*(1-smooth(cycle,.69,.88))
+    const seat=smooth(cycle,.3,.49)*(1-smooth(cycle,.51,.697))
+    const latch=smooth(cycle,.694,.744)*(1-smooth(cycle,.744,.827))
+    const u=this.personal.uniforms
+    const swap=seat*load
+    u.cartridge.value.set(0,-swap*.274,swap*(idx===4?.067:-.032))
+    const hand=grip*load
+    const reach=(idx===4?.047:-.154)+item.support
+    const wrist=u.wrist.value.makeRotationZ(.67*hand)
+    const at=tmp.set(-.04,-.055,-item.support).applyMatrix4(wrist)
+    wrist.setPosition(-.04+.035*hand-at.x,-.055-(idx===4?.135:.098)*hand+u.cartridge.value.y-at.y,
+      -item.support+reach*hand+u.cartridge.value.z-at.z)
     const drop=idx===3?.051:0
     const impulse=this.kick*(reduced?.18:1)
+    u.bolt.value=.044*Math.max(impulse,latch*load)
+    u.flash.value=impulse*.64
+    if(f.map===2)u.fill.value.setRGB(1.15,.94,.81)
+    else if(f.map===1)u.fill.value.setRGB(.81,1.,1.14)
+    else u.fill.value.setRGB(1,1,1)
+    // Lag the weapon alone when looking around. Screen targeting and
+    // the optical axis of the sight must stay locked to the control input.
+    const yaw=m.dir*PI*.5,pitch=f.pitch||0
+    if(this.head===m.id&&!reduced&&dt>0&&dt<.11){
+      const diff=yaw-this.look
+      const x=Math.atan2(Math.sin(diff),Math.cos(diff))/dt
+      this.swayX=ease(this.swayX,T.MathUtils.clamp(x*.006,-.026,.026),16,dt)
+      this.swayY=ease(this.swayY,T.MathUtils.clamp((pitch-this.pitch)/dt*.006,-.021,.021),16,dt)
+    }else this.swayX=this.swayY=0
+    this.head=m.id;this.look=yaw;this.pitch=pitch
+    const inertia=hip*(1-load)
+
     for(let i=0;i<this.guns.length;i++)this.guns[i].visible=i===idx
     const sway=move*hip*(1+.64*run)
     const dip=.042*run+.019*glide+.043*hip*this.land+.157*this.toss
-    this.mount.position.set(.174*hip+.012*bob*sway-.053*load-.028*run,
-      -.184+ads*(idx===4?.109:.072)-drop*hip+.009*rise*sway+.004*Math.sin(2*t)*hip+.019*impulse-.096*load-.021*seat-.117*this.lower-dip,
-      -.31-.044*ads+.044*impulse+.015*seat+.042*run)
-    this.mount.rotation.set(.035*hip+.05*impulse+.31*load-.32*this.lower-.063*hip*this.air-.08*run,
-      .175*hip+.11*load+.346*run,-.028*hip+.017*bob*sway+.86*load+.092*seat-.227*run+.285*glide-.48*this.toss,'YXZ')
+    this.mount.position.set(.174*hip+.012*bob*sway+.021*load-.028*run-inertia*this.swayX,
+      -.184+ads*(idx===4?.109:.072)-drop*hip+.009*rise*sway+(reduced?0:.004*Math.sin(2*t)*hip)+.019*impulse+.077*load-.012*swap-.117*this.lower-dip-inertia*this.swayY,
+      -.31-.044*ads+.036*impulse-.078*load+.021*latch*load+.042*run)
+    this.mount.rotation.set(.035*hip+(idx===2?.12:.05)*impulse+.084*load-.32*this.lower-.063*hip*this.air-.08*run,
+      .175*hip+.25*load+.346*run,-.028*hip+.017*bob*sway-1.31*load-.092*swap-.227*run+.285*glide-.48*this.toss+inertia*this.swayX*2.3,'YXZ')
     this.lens.updateProjectionMatrix()
     this.flash.visible=impulse>.15
     if(this.flash.visible){
@@ -213,7 +261,7 @@ export class GroundArt {
   }
   dispose(){
     discard(this.scene,this.keep);discard(this.fp,this.keep)
-    for(const k of this.kit)k.body.dispose()
+    for(const k of this.kit){k.body.dispose();k.distant.dispose()}
     this.kit[0].material.dispose();this.personal.dispose()
   }
 }
@@ -354,22 +402,7 @@ function bursts(scene){
   batch.frustumCulled=false
   batch.instanceMatrix.setUsage(T.DynamicDrawUsage)
   scene.add(batch)
-  const stamps=[]
-  for(let j=0;j<5;j++){
-    const stamp=new T.Group();scene.add(stamp)
-    const marker=new T.Mesh(new T.OctahedronGeometry(.108),
-      new T.MeshBasicMaterial({toneMapped:false}))
-    marker.position.y=2.19;stamp.add(marker)
-    const friendly=new T.Mesh(new T.SphereGeometry(.092,10,6),marker.material)
-    friendly.position.y=2.19;stamp.add(friendly)
-    const foot=new T.Mesh(new T.RingGeometry(.439,.493,24),marker.material)
-    foot.rotation.x=-PI/2;foot.position.y=.014;stamp.add(foot)
-    const shadow=new T.Mesh(new T.CircleGeometry(.5,16),new T.MeshBasicMaterial({color:0x080b14,transparent:true,opacity:.6}))
-    shadow.rotation.x=-PI/2;shadow.position.y=.01;stamp.add(shadow)
-    const flash=puff(stamp)
-    stamps.push({stamp,marker,flash,friendly,foot,shadow})
-  }
-  let n=0
+  const stamps=markers(scene)
   function beam(a,b,r,c){
     if(batch.count>=270)return
     dir.subVectors(b,a)
@@ -386,26 +419,13 @@ function bursts(scene){
     }
   }
   function clear(){
-    batch.count=n=traces.length=chips.length=0;shots.clear();scars.clear();shards.clear()
-    for(const s of stamps)s.stamp.visible=false
+    batch.count=traces.length=chips.length=0;shots.clear();scars.clear();shards.clear()
+    stamps.clear()
   }
   clear()
-  return {clear,recoil:(id,t)=>Math.max(0,1-(t-(shots.get(id)??-5))*8),marker(p,ally,recoil){
-    if(n===stamps.length)return
-    const {stamp,marker,flash,friendly,foot,shadow}=stamps[n++]
-    foot.position.y=(p.floor||0)+.014
-    shadow.position.y=(p.floor||0)+.01
-    stamp.position.set(p.x,0,p.z);stamp.rotation.y=-(p.aim??p.dir)*PI*.5;stamp.visible=true
-    const eye=p.eye??(1.55+(p.y||0)-(p.slide>0?.77:0))
-    marker.position.y=friendly.position.y=eye+.64
-    marker.visible=!ally;friendly.visible=!!ally
-    marker.material.color.set(ally?white:red)
-    marker.scale.setScalar(p.shield>0?1.4:1)
-    flash.visible=recoil>.15
-    if(flash.visible){flash.scale.setScalar(.98*recoil);flash.position.set(.1,eye-.06,-1)}
-  },step(f,t,camera){
-    for(const s of stamps)s.stamp.visible=false
-    batch.count=n=0
+  return {clear,recoil:(id,t)=>Math.max(0,1-(t-(shots.get(id)??-5))*8),marker:stamps.add,step(f,t,camera){
+    stamps.clear()
+    batch.count=0
     for(const e of f.events||[]){
       if(e.type==='ko'){
         const down=f.players.find(p=>p.id===e.victim)

@@ -364,7 +364,7 @@ function batch(){
     const g=new T.BufferGeometry()
     g.setAttribute('position',new T.Float32BufferAttribute(pos,3))
     g.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
-    g.setAttribute('tone',new T.Float32BufferAttribute(paint,3))
+    g.setAttribute('tone',new T.BufferAttribute(Uint8Array.from(paint,v=>Math.round(Math.min(1,v)*255)),3,true))
     g.setIndex(indices)
     const obj=new T.Mesh(g,material)
     obj.matrixAutoUpdate=false;obj.frustumCulled=false
@@ -648,7 +648,74 @@ function turbines(hubs){
 // Small optical glows and wind-blown stack exhaust share a premultiplied
 // particle draw. Only hot stacks pay for texture reads. Nothing is simulated
 // on the CPU and haze never crosses the riding surface.
-function optics(grain,near){
+// Elevated landmarks at the end of the long streets. Geometry sits either
+// off the playable deck or above the highest passing vehicle. A single
+// atlas and the existing structure batch also handle the emissive trim.
+function landmark(b,fx,stage,size,s){
+  for(const side of [-1,1]){
+    const z=side*(size+7)
+    if(stage===1){
+      // A partially excavated radio telescope, aimed towards the far peak.
+      const n=32
+      const at=(i,r,depth)=>{
+        const a=tau*i/n,y=r*Math.sin(a)
+        return [Math.cos(a)*r,23+y*.76+depth*.65,z-side*(depth*.76-y*.65-9)]
+      }
+      const face=(a,b0,c,d,color,shade=.8)=>{
+        if(side<0)b.face(d,c,b0,a,color,0,shade,1)
+        else b.face(a,b0,c,d,color,0,shade,1)
+      }
+      b.drum(0,0,z+side*12,5,22,s.steel,6,3.2,12)
+      for(let i=0;i<n;i++){
+        for(let j=0;j<4;j++){
+          const low=j*3.35,high=low+3.28,inner=low*low*.029,outer=high*high*.029
+          face(at(i,low,inner),at(i+1,low,inner),at(i+1,high,outer),at(i,high,outer),
+            j===3&&i%8<2?s.bright:(i%4===0?0x6689ab:0xd3dfe8),.45+.25*Math.cos(tau*i/n))
+        }
+        face(at(i,13.4,5.21),at(i+1,13.4,5.21),at(i+1,13.9,5.38),at(i,13.9,5.38),s.steel)
+        if(i%8===0){
+          const line=[at(i-.08,13.8,5.38),at(i+.08,13.8,5.38),at(i+.87,.78,10),at(i-.87,.78,10)]
+          face(...line,black);face(...line.reverse(),black)
+        }
+      }
+      const [x,y,Z]=at(0,0,10)
+      b.box(x,y-.81,Z,1.61,1.61,1.61,s.steel)
+      b.box(x,y-.35,Z-side*.85,.74,.7,.23,s.bright)
+      fx.lamp(x,y,Z-side*1.03,s.bright,4.3,2.8,.9)
+    }else{
+      // Nova's hollow train hub and Core's containment coils share a
+      // profile, with independently ribbed faces and bolted housings.
+      const radius=stage===0?15:19
+      const y=stage===0?21:24
+      const p=(i,r,d)=>[r*Math.cos(tau*i/40),y+r*Math.sin(tau*i/40),z+d]
+      for(let i=0;i<40;i++){
+        const a=i+.034,h=i+.966
+        for(const d of [-1,1]){
+          const plate=(r,t,u,color,tile=0)=>{
+            const q=[p(a,r,u*d),p(a,t,u*d),p(h,t,u*d),p(h,r,u*d)]
+            if(d<0)q.reverse()
+            b.face(...q,color,tile,.71,1)
+          }
+          plate(radius,radius+3.2,2.16,white,stage===0?5:6)
+          plate(radius-.44,radius,2.21,s.bright)
+          plate(radius+3.24,radius+3.47,2.23,s.pale)
+          if(i%4===0)plate(radius+.24,radius+3.16,2.56,s.light)
+        }
+        b.face(p(a,radius,-2.14),p(h,radius,-2.14),p(h,radius,2.14),p(a,radius,2.14),s.steel)
+        if(i%4===0){
+          const [x,Y,Z]=p(i+.5,radius-.33,-side*2.64)
+          fx.lamp(x,Y,Z,s.bright,4.6,3.37,.79)
+        }
+      }
+      for(const sign of [-1,1]){
+        b.box(sign*(radius+2),0,z,4,y+1.3,6,white,2)
+        b.box(sign*(radius+2),y+1.3,z,4.24,.45,6.21,s.bright)
+      }
+    }
+  }
+}
+
+function optics(grain,near,stage){
   const xyz=[],uv=[],colors=[],params=[],indices=[]
   function lamp(x,y,z,color,w,h,power=1,smoke=0){
     const n=xyz.length/3
@@ -668,9 +735,9 @@ function optics(grain,near){
     g.setIndex(indices)
     const m=new T.ShaderMaterial({
       transparent:true,depthWrite:false,premultipliedAlpha:true,
-      uniforms:{grain:{value:grain},clock:{value:0},near},
+      uniforms:{grain:{value:grain},clock:{value:0},near,climate:{value:stage}},
       vertexShader:`
-        uniform float clock, near;
+        uniform float clock, near, climate;
         attribute vec3 tint,params;
         varying vec3 colorV;
         varying vec2 frag;
@@ -681,6 +748,16 @@ function optics(grain,near){
           vec2 size=params.xy;
           float life=1.;
           age=0.;
+          if(smoke<0.){
+            // Camera-relative wrapping with world-locked drift, including
+            // the crosswind on the exposed glacier. Fade at wrap bounds.
+            bool rain=climate<.5;
+            vec3 velocity=rain?vec3(2.,-12.,.8):climate>1.5?vec3(1.72,1.88,.64):vec3(-2.2,-1.48,.46);
+            vec3 rel=mod(position+clock*velocity-cameraPosition+vec3(32.,4.,32.),vec3(64.,16.,64.))-vec3(32.,4.,32.);
+            p=viewMatrix*vec4(cameraPosition+rel,1.);
+            life=(1.-smoothstep(21.,31.,length(rel)))*smoothstep(.05,.93,cameraPosition.y+rel.y);
+            p.x+=uv.y*size.y*(rain?-.17:.37);
+          }
           if(smoke>0.){
             age=fract(clock*.145+smoke);
             p.xy+=vec2(age*age*8.+sin(age*7.+smoke)*age*1.8,age*15.);
@@ -688,7 +765,7 @@ function optics(grain,near){
             life=smoothstep(0.,.16,age)*(1.-smoothstep(.44,1.,age));
           }
           p.xy+=size*uv;
-          colorV=tint*life*smoothstep(near,near+2.,-p.z)*(1.-smoothstep(80.,286.,-p.z));
+          colorV=tint*life*smoothstep(smoke<0.?3.:near,smoke<0.?6.:near+2.,-p.z)*(1.-smoothstep(80.,286.,-p.z));
           frag=uv;
           gl_Position=projectionMatrix*p;
         }`,
@@ -700,7 +777,8 @@ function optics(grain,near){
         void main(){
           float d=dot(frag,frag);
           float soft=max(0.,1.-d);
-          if(smoke>0.){
+          if(smoke<0.)gl_FragColor=vec4(colorV*soft,0.);
+          else if(smoke>0.){
             vec2 pos=vec2(frag.x*.017+smoke,frag.y*.022+age*.018);
             float drift=texture2D(grain,pos).r*.66+texture2D(grain,pos*3.1).r*.34;
             float opacity=smoothstep(.22,.91,soft*.72+drift*.61)*soft;
@@ -716,7 +794,7 @@ function optics(grain,near){
     glow.frustumCulled=false
     return glow
   }
-  return {lamp,mesh}
+  return {lamp,mesh,count:()=>indices.length}
 }
 
 // A pair of elevated tracks follow the outside service road. Use a single
@@ -762,7 +840,7 @@ function ducts(b,left,right,s){
 function build(stage,size,mobile,near,grain){
   const s=themes[stage],rects=obstaclesFor(stage,size),base=batch(),top=batch(),hubs=[]
   const facade=atlas(s),road=pavement(stage,size,rects,s,mobile)
-  const mat=architecture(s,facade,near),fx=optics(grain,near)
+  const mat=architecture(s,facade,near),fx=optics(grain,near,stage)
   rects.forEach((r,i)=>{
     foundation(base,r,s,stage,i)
     if(stage===0)tower(top,r,s,i)
@@ -795,17 +873,25 @@ function build(stage,size,mobile,near,grain){
     ducts(top,pair[0],pair[1],s)
   }
   perimeter(top,stage,size,s)
+  landmark(top,fx,stage,size,s)
   for(const sign of [-1,1])for(const end of [-12,12]){
     fx.lamp(end,19.63,sign*(size+4),0xff6137,2.87,2.29,.86)
     fx.lamp(sign*(size+4),19.63,end,0xff6137,2.87,2.29,.86)
   }
   const group=new T.Group(),foot=base.mesh(mat),high=top.mesh(mat)
   group.add(foot,high)
+  const staticCount=fx.count()
+  const wind=random(6718+stage)
+  for(let i=0;i<(mobile?430:660);i++){
+    const r=.012+wind()*.037
+    fx.lamp(wind()*64,wind()*16,wind()*64,stage===2?0xff914a:stage===1?white:0xb5d8ff,
+      stage===0?.016:r,stage===0?.176:stage===1?r*1.3:r*1.92,stage===0?.19:stage===1?.6:.83,-1)
+  }
   const moving=[fx.mesh()]
   if(hubs.length)moving.push(turbines(hubs))
   if(stage===0)moving.push(transit(size,s,facade,near))
   group.add(...moving)
-  return {stage,size,group,high,moving,road,mat,dispose(){
+  return {stage,size,group,high,moving,road,mat,staticCount,dispose(){
     group.removeFromParent()
     foot.geometry.dispose();high.geometry.dispose()
     mat.dispose();facade.dispose();road.dispose()
@@ -816,7 +902,7 @@ function build(stage,size,mobile,near,grain){
 export function district(scene,mobile,road,grain){
   const near={value:0},point=new T.Vector3()
   let current=null
-  function update(stage,size,menu,camera,hero,t){
+  function update(stage,size,menu,camera,hero,t,compact=false){
     if(menu){
       if(current)current.group.visible=false
       return
@@ -831,6 +917,7 @@ export function district(scene,mobile,road,grain){
     current.mat.uniforms.height.value=overhead?.22:1
     current.group.visible=true
     current.high.visible=!overhead
+    current.moving[0].geometry.setDrawRange(0,compact?current.staticCount:Infinity)
     for(const obj of current.moving){
       obj.visible=!overhead
       obj.material.uniforms.clock.value=t

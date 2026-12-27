@@ -165,7 +165,7 @@ export function effects(scene,colors){
     flashes.push({id:m.id,color:m.color,dir:bearing*Math.PI/2,weapon:m.weapon,t})
     if(flashes.length>12)flashes.shift()
   }
-  function paint(f,t,previewUntil,chase,reduced,visible){
+  function paint(f,t,previewUntil,chase,reduced,visible,compact=false){
     if(!f){
       bolts.visible=walls.visible=false;shots.length=flashes.length=wrecks.length=0
       blocks=null
@@ -263,6 +263,30 @@ export function effects(scene,colors){
       const sx=Math.sin(a),sz=Math.cos(a),c=lamps[p.color]
       const rearX=(own?chase.x:p.x)+sx*1.88,rearZ=(own?chase.z:p.z)+sz*1.88
       spot(rearX,.063,rearZ,1.7+power*.86,c,.33+power*.56,2)
+      if(own&&!compact){
+        // Two staggered pools on the tarmac follow steering, not the
+        // trailing camera. Warm rear wash stays fixed to the contact patch.
+        const beam=f.map===1?.064:.156
+        spot(chase.x-sx*6.3,.036,chase.z-sz*6.3,5.2,ice,beam,2)
+        spot(chase.x-sx*3.4,.038,chase.z-sz*3.4,2.8,ice,beam*.75,2)
+        spot(rearX,.057,rearZ,2.42,hostile,.17+.08*power,2)
+        const lean=chase.bank
+        if(!reduced&&p.speed>0){
+          // Tire mist, powder and hot grit peel away from the wheel.
+          // Analytic trajectories stay deterministic through frame skips.
+          const grit=f.map===2,drift=f.map===1
+          const intensity=.36+Math.abs(lean)+.4*power
+          for(let i=0;i<14;i++){
+            const sign=i%2===0?-1:1
+            const age=(t*3.2+i*.618034)%1,fall=1-age
+            const side=sign*(.184+age*(.48+.176*(i%4)))-age*lean*1.09
+            const d=age*1.85-.27,h=.081+age*fall*(1+i%4*.49)
+            const x=rearX+sx*d+sz*side,z=rearZ+sz*d-sx*side
+            if(grit)streak(x,h,z,x+sx*.19,h-.043,z+sz*.19,.026,amber,fall*intensity*.9)
+            else spot(x,h,z,.19+.61*age,ice,fall*intensity*(drift?.43:.215),3)
+          }
+        }
+      }
       if(!own&&power<.04)continue
       // Rotate the actual exhaust sockets with the chassis. The twin-jet
       // kit sits lower and wider, especially noticeable mid-corner.

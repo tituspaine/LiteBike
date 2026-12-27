@@ -107,3 +107,116 @@ test('novice bikes are slower to react and do not use the advanced intercept or 
     assert.ok(sample[0]>sample[1]&&sample[1]>sample[2])
   }finally{Math.random=random}
 })
+
+test('novices turn to face a flanker before attacking and pause between rifle bursts',()=>{
+  const random=Math.random
+  try{
+    Math.random=()=>.5
+    const w=game('strike',{capacity:2})
+    const hero=join(w,1),bot=bots(w)[0]
+    Object.assign(hero,{x:0,z:5,shieldEnd:0})
+    Object.assign(bot,{x:0,z:-5,dir:0,weapon:0,shieldEnd:0})
+    w.bot(bot)
+    assert.equal(bot.focus,hero.id)
+    assert.ok(Math.abs(bot.dir-2)>1)
+    assert.ok(bot.lock>=w.hz*1.5)
+    for(let i=0;i<3;i++){
+      w.tick=bot.nextThink
+      w.bot(bot)
+      assert.equal(bot.held,false)
+    }
+    w.tick=bot.lock
+    w.bot(bot)
+    assert.equal(bot.held,true)
+    w.tick=bot.nextThink
+    w.bot(bot)
+    assert.equal(bot.held,false)
+    w.tick=bot.nextThink
+    w.bot(bot)
+    assert.equal(bot.held,true)
+  }finally{Math.random=random}
+})
+
+test('fresh beginners get staggered engagements without extra invulnerability when the shield ends',()=>{
+  for(const mode of ['strike','relay','solo']){
+    const w=game(mode,{capacity:4})
+    const hero=join(w,1)
+    Object.assign(hero,{x:0,z:0})
+    const [a,b]=bots(w).filter(p=>!hero.team||p.team!==hero.team)
+    for(const p of bots(w))Object.assign(p,{x:p===a?4:-4,z:0,hp:p===a||p===b?100:0,shieldEnd:0})
+    w.tick=hero.shieldEnd
+    w.bot(a)
+    assert.notEqual(a.focus,hero.id,mode)
+    const hits=[]
+    w.fire(a,3,0,hits)
+    assert.equal(hits[0].target,hero)
+    w.tick+=w.hz
+    w.bot(a)
+    w.bot(b)
+    assert.equal(a.focus,hero.id,mode)
+    assert.notEqual(b.focus,hero.id,mode)
+    w.tick+=3*w.hz
+    w.bot(b)
+    assert.equal(b.focus,hero.id,mode)
+  }
+})
+
+test('a reserved stand-in stays novice, preserves the human skill mix and does not unbalance teams',()=>{
+  for(const mode of ['war','strike','relay']){
+    const w=game(mode,{capacity:4})
+    const guest=join(w,1)
+    join(w,2,3)
+    Object.assign(guest,{reserved:true,bot:true})
+    if(!w.ground)w.humans--
+    w.populate()
+    assert.equal(w.botLevel,0)
+    assert.equal(guest.skill,'novice')
+    const partner=join(w,1,3)
+    assert.equal(partner.team,1)
+    assert.equal(w.botLevel,3)
+    assert.equal(guest.skill,'novice')
+    const last=join(w,1,3)
+    assert.equal(last.team,2)
+    assert.equal(join(w,2),null)
+    assert.equal(w.riders.get(guest.id),guest)
+    assert.equal(JSON.stringify(w.packet(last.id)).includes('botLevel'),false)
+  }
+})
+
+test('rookie riders cannot track a distant human behind them and do not gang up on first sight',()=>{
+  const w=game('war',{capacity:4})
+  const hero=join(w,1)
+  const [a,b]=bots(w).filter(p=>p.team!==hero.team)
+  for(const p of bots(w))Object.assign(p,{x:0,z:0,dir:0,shieldEnd:0,nextThink:0,lives:p.team===hero.team?0:4})
+  Object.assign(hero,{x:0,z:85,dir:0,shieldEnd:0})
+  w.tick=100
+  w.driveBot(a)
+  assert.equal(a.hunt,0)
+  hero.z=-20
+  w.tick+=w.hz
+  w.driveBot(a)
+  w.driveBot(b)
+  assert.equal(a.hunt,hero.id)
+  assert.equal(b.hunt,0)
+  w.tick+=3*w.hz
+  w.driveBot(b)
+  assert.equal(b.hunt,hero.id)
+})
+
+test('beginner Relay bots launch gently and save boost until they have the core',()=>{
+  const w=game('relay',{capacity:2})
+  join(w,1)
+  const p=bots(w)[0]
+  Object.assign(p,{x:0,z:20,dir:0,role:'carrier'})
+  const goal={x:0,z:0}
+  w.tick=1
+  w.relay.steer(w,p,goal)
+  assert.equal(p.mz,1)
+  w.tick+=w.hz
+  w.relay.steer(w,p,goal)
+  assert.equal(p.mz,0)
+  assert.equal(p.boostUntil,0)
+  w.relay.core.id=p.id
+  w.relay.steer(w,p,goal)
+  assert.ok(p.boostUntil>w.tick)
+})

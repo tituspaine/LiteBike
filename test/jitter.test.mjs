@@ -109,3 +109,24 @@ test('accepted turns reach the wire on their tick ahead of the next idle update'
     assert.equal(sent[0].moves[0][13],5)
   } finally {clearTimeout(room.timer)}
 })
+
+import {GroundView} from '../src/ground-view.js'
+test('15 Hz remote ground snapshots move evenly at 60 Hz and turn over north by the short arc',()=>{
+  const view=new GroundView()
+  const push=(tick,x,dir,extra={})=>view.apply({tick,id:tick?undefined:1,phase:'ready',mode:'strike',events:[],map:0,
+    players:[{id:1,x:5,z:0,dir:0},{id:2,x,z:0,dir,...extra}]},tick*1000/30)
+  push(0,0,3.95)
+  view.frame(0,'live',100)
+  const samples=[]
+  for(let i=4;i<=24;i++){
+    if(i%4===0)push(i/2,i*.1,.05)
+    const p=view.frame(i*1000/60,'live',100).players[1]
+    if(i===6)assert.ok(p.dir<.001||p.dir>3.999)
+    if(samples.length)assert.ok(Math.abs(p.x-samples.at(-1)-.1)<1e-5)
+    samples.push(p.x)
+    assert.ok(p.history.length<=6)
+  }
+  assert.ok(Math.abs(view.frame(1100,'live',100).players[1].x-samples.at(-1)-.4)<1e-8)
+  push(36,-15,2)
+  assert.equal(view.frame(1200,'live',100).players[1].x,-15)
+})

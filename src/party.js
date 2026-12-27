@@ -21,7 +21,8 @@ function reject(message,code=4004) {
 }
 
 export class Party {
-  constructor(Room) {
+  constructor(Room,relayKey) {
+    this.relayKey=relayKey
     this.Room=Room
     this.members=new Map()
     this.tickets=new Map()
@@ -165,7 +166,7 @@ export class Party {
     const series=this.kind==='clan'&&TEAM_MODES.includes(mode)
     const openingSide=lineup.find(p=>p.id===this.host)?.team
     const opener=series&&map===null?Math.floor(Math.random()*3):map
-    this.room=new this.Room(token().slice(0,12),()=>this.reset(),{capacity,map:opener,private:true,series,openingSide,botRank:this.rank})
+    this.room=new this.Room(token().slice(0,12),()=>this.reset(),{capacity,map:opener,private:true,series,openingSide,botRank:this.rank},this.relayKey)
     this.members.clear()
     for(const [index,ws] of seats.entries()) {
       const ticket=token()

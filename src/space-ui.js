@@ -5,13 +5,14 @@ import {sites,playlists,battleModes} from './space-kit.js'
 import {visible} from './space-controls.js'
 import {dx,dz,bearing} from './heading.js'
 const $=id=>document.getElementById(id)
-const put=(id,n)=>{if($(id).textContent!==String(n))$(id).textContent=n}
+const put=(id,n)=>{const el=$(id);if(el.textContent!==String(n))el.textContent=n}
+// Reassigning reflected properties such as hidden or disabled can trigger
+// style invalidation even if their boolean value has not changed.
+const hide=(el,on)=>{if(el.hidden!==!!on)el.hidden=!!on}
+const disable=(el,on)=>{if(el.disabled!==!!on)el.disabled=!!on}
 const ally=(a,b)=>a.team&&a.team===b.team
 const hit=(x,y,r,c)=>{c.beginPath();c.arc(x,y,r,0,2*Math.PI);c.fill()}
-function radar(c,f,w,h,k,big){
-  const m=f.me
-  c.save()
-  c.translate(w/2-(big?m.x*k:0),h/2-(big?m.z*k:0))
+function baseMap(c,f,k,big){
   c.fillStyle='#1d2732';c.fillRect(-32*k,-32*k,64*k,64*k)
   c.lineWidth=1;c.strokeStyle='#ffffff17'
   for(let n=-32;n<=32;n+=4){
@@ -35,6 +36,13 @@ function radar(c,f,w,h,k,big){
       c.moveTo(-4,-4);c.lineTo(3,0);c.lineTo(-4,4);c.stroke();c.restore()
     }
   }
+}
+function radar(c,f,w,h,k,big,base){
+  const m=f.me
+  c.save()
+  c.translate(w/2-(big?m.x*k:0),h/2-(big?m.z*k:0))
+  if(base)c.drawImage(base,-w/2,-h/2)
+  else baseMap(c,f,k,big)
   for(const cloud of f.clouds||[]){
     c.fillStyle='#cedaf196';hit(cloud.x*k,cloud.z*k,cloud.r*k,c)
   }
@@ -143,7 +151,7 @@ export function spaceHUD({motor,profile,award,save,exit,choose}){
   $('hud').append(hud)
   const recovery=redeploy(hud,choose)
   $('opExit').onclick=exit
-  $('lockKey').hidden=!$('scene').requestPointerLock||navigator.maxTouchPoints>0
+  hide($('lockKey'),!$('scene').requestPointerLock||navigator.maxTouchPoints>0)
   const effects=['pulse','pulse','scatter','lance','pulse']
   let predicted=-10,weapon=-1,threat,beat=-1
   function preview(id,t){
@@ -156,6 +164,11 @@ export function spaceHUD({motor,profile,award,save,exit,choose}){
   const value=p=>p.deliveries+p.assists+p.intercepts
   const actionNames={delivery:'DELIVERY',assist:'BREACH ASSIST',intercept:'INTERCEPTION'}
   const map=$('map').getContext('2d')
+  const atlas=document.createElement('canvas')
+  atlas.width=atlas.height=360
+  const background=atlas.getContext('2d')
+  let site=-1,broken=[],lastHp=-1
+  const health=$('vitals').firstElementChild.nextElementSibling.firstElementChild
   const msg=(s,t)=>{put('opNotice',s);notice=t+1.2}
   function play(f,t,cam){
     const m=f.me,team=m.team,live=f.phase==='live',zone=f.zone,only=f.mode==='snipers'
@@ -243,12 +256,12 @@ export function spaceHUD({motor,profile,award,save,exit,choose}){
       if(milestones>0){profile.xp+=milestones*10;profile.level=1+Math.floor(profile.xp/100);save();msg('HOLD   +10 XP',t)}
     }
     const view=recovery.view(f,cause)
-    $('throwables').hidden=!live||m.dead||!!m.bike||!!m.transfer
+    hide($('throwables'),!live||m.dead||!!m.bike||!!m.transfer)
     if(!$('throwables').hidden){
       for(const key of ['mine','smoke','frag']){
         const b=$(key+'Key')
-        b.hidden=only&&key!=='smoke'
-        b.disabled=!m[key]||m.throwIn>0
+        hide(b,only&&key!=='smoke')
+        disable(b,!m[key]||m.throwIn>0)
       }
     }
     const next=f.phase+(m.dead&&live?'Down':'')
@@ -258,10 +271,10 @@ export function spaceHUD({motor,profile,award,save,exit,choose}){
       phase=next
       const ending=f.phase==='end'
       hud.classList.toggle('inactive',!live||m.dead)
-      $('opPhase').hidden=live&&(!m.dead||!training)
+      hide($('opPhase'),live&&(!m.dead||!training))
       $('opExit').hidden=$('opRanks').hidden=!ending
-      $('swapKey').hidden=only
-      $('aimHint').hidden=profile.noTips||!live||m.dead
+      hide($('swapKey'),only)
+      hide($('aimHint'),profile.noTips||!live||m.dead)
       if(live&&!m.dead){
         $('aimHint').textContent=navigator.maxTouchPoints?(profile.leftHand?'MOVE RIGHT':'MOVE LEFT')+'   /   DRAG TO AIM   /   TAP TO FIRE':race?'A D TO STEER   /   SHIFT BOOST   /   E AT DOCK':'WASD TO MOVE   /   L FOR MOUSE LOOK   /   C TO AIM'
         recent=t+3.2
@@ -289,31 +302,33 @@ export function spaceHUD({motor,profile,award,save,exit,choose}){
         put('opText',m.dead?(m.respawn>8.5&&cause?cause:'Returning to the fight'):training?'Range   /   Break the panel and track the drone':(race?'Relay · First to 3':playlists[battleModes.indexOf(f.mode)])+'   /   '+population)
       }
     }
-    if(t>recent)$('aimHint').hidden=true
+    if(t>recent)hide($('aimHint'),true)
     if(t>notice)put('opNotice','')
     hud.classList.toggle('hit',mark>t)
     hud.classList.toggle('scoped',!!cam&&f.zoom&&m.weapon===3&&live&&!m.dead)
     $('damageShade').style.opacity=Math.max(0,Math.min(.92,(hurt-t)*2.4))
-    $('incoming').hidden=t>=hurt||!live||m.dead
+    hide($('incoming'),t>=hurt||!live||m.dead)
     if(t<hurt)$('incoming').style.transform='translate(-50%,-50%) rotate('+((threat-m.dir)*90)+'deg)'
-    $('navArrow').hidden=!goal||!cam||!live||m.dead||Math.hypot(goal.x-m.x,goal.z-m.z)<(goal.r??1.5)
+    hide($('navArrow'),!goal||!cam||!live||m.dead||Math.hypot(goal.x-m.x,goal.z-m.z)<(goal.r??1.5))
     if(!$('navArrow').hidden)$('navArrow').style.transform='translate(-50%,-50%) rotate('+((bearing(goal.x-m.x,goal.z-m.z)-m.dir)*90)+'deg)'
     put('ammo',m.reload>0?m.reload.toFixed(1)+'s':m.ammo+' / '+equipped(m.weapon,m.mod).mag)
     put('armName',m.reload>0?'RELOAD':guns[m.weapon].name.toUpperCase())
     const sec=f.phase==='ready'?180:f.phase==='end'?0:Math.ceil(f.remaining)
     put('spaceTime',Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0'))
-    put('teamA',team?f.scores[team-1]:m.kos)
-    put('teamB',team?f.scores[2-team]:Math.max(0,...f.players.filter(p=>p!==m).map(p=>p.kos)))
-    $('rangeStats').hidden=!training||!live
-    $('relayState').hidden=!race||!live||m.dead
-    $('dockKey').hidden=!race||!m.canSwap
-    $('lockKey').hidden=!lockAvailable||!!m.canSwap||!!document.pointerLockElement
-    $('jumpKey').hidden=$('slideKey').hidden=!!m.bike
-    $('slideKey').disabled=!!m.slideIn
-    $('sprintState').hidden=!live||m.dead||m.bike||!m.sprint&&!m.slide
+    if(!training){
+      put('teamA',team?f.scores[team-1]:m.kos)
+      put('teamB',team?f.scores[2-team]:f.players.reduce((n,p)=>p===m?n:Math.max(n,p.kos),0))
+    }
+    hide($('rangeStats'),!training||!live)
+    hide($('relayState'),!race||!live||m.dead)
+    hide($('dockKey'),!race||!m.canSwap)
+    hide($('lockKey'),!lockAvailable||!!m.canSwap||!!document.pointerLockElement)
+    hide($('jumpKey'),m.bike);hide($('slideKey'),m.bike)
+    disable($('slideKey'),!!m.slideIn)
+    hide($('sprintState'),!live||m.dead||m.bike||!m.sprint&&!m.slide)
     put('sprintState',m.slide?'SLIDE':'SPRINT')
-    $('scopeKey').hidden=!!m.bike
-    $('rideBoost').hidden=!m.bike
+    hide($('scopeKey'),!!m.bike)
+    hide($('rideBoost'),!m.bike)
     if(race){
       const c=race.core
       put('mission',(race.ot?'OT   /   ':'')+goal.label.toUpperCase()+'   ·   '+Math.round(Math.hypot(m.x-goal.x,m.z-goal.z))+' M')
@@ -321,19 +336,25 @@ export function spaceHUD({motor,profile,award,save,exit,choose}){
       put('relayState',m.transfer?'TRANSFERRING':state+(c.charged?'  ·  CHARGED':'')+(race.trails.some(a=>a.fade)?'  /  TRAIL FADING':''))
       put('dockKey',(navigator.maxTouchPoints?'':'E   /   ')+(m.bike?'DISMOUNT':'MOUNT'))
       put('rideBoost',m.boost?'»':m.boostIn?Math.ceil(m.boostIn)+'s':'BOOST')
-      $('rideBoost').disabled=m.boostIn>0
+      disable($('rideBoost'),m.boostIn>0)
     }else if(training){
       put('mission','TRAINING RANGE   /   '+(shots?Math.round(100*hits/shots):0)+'%')
       put('rangeStats',hits+' HITS   /   '+shots+' SHOTS   /   '+heads+' HEAD')
       put('teamA',m.kos);put('teamB','AI')
     }else put('mission',zone?((zone.contested?'CONTESTED':zone.team===team?'HOLD':zone.team?'RETAKE':'CAPTURE')+'  ·  '+Math.ceil(zone.left)+'s  /  '+Math.round(Math.hypot(m.x-zone.x,m.z-zone.z))+' m'):playlists[battleModes.indexOf(f.mode)].toUpperCase()+'   /   '+f.target+' KO')
     put('lifeLabel',m.shield>0?'SHIELD':m.hp+' HP')
-    $('vitals').firstElementChild.nextElementSibling.firstElementChild.style.transform='scaleX('+m.hp*.01+')'
+    if(lastHp!==m.hp){lastHp=m.hp;health.style.transform='scaleX('+m.hp*.01+')'}
     put('spaceKOs',m.kos+' KO   /   '+m.deaths+' D')
-    put('sectorHint',training?'LOCAL  /  DRILL':f.status==='reconnecting'?'RECONNECTING':population+(f.online?'  ·  '+f.ping+' MS':'  ·  LOCAL'))
-    if(t-lastRadar>=.05){
+    put('sectorHint',f.performanceLabel||(training?'LOCAL  /  DRILL':f.status==='reconnecting'?'RECONNECTING':population+(f.online?'  ·  '+f.ping+' MS':'  ·  LOCAL')))
+    if(t-lastRadar>=(f.lowDetail?.09:.06)){
+      if(site!==f.map||broken.length!==f.broken.length||broken.some((v,i)=>v!==f.broken[i])){
+        site=f.map;broken=f.broken.slice()
+        background.setTransform(1,0,0,1,180,180)
+        background.clearRect(-180,-180,360,360)
+        baseMap(background,f,5.5,false)
+      }
       lastRadar=t
-      map.resetTransform();map.clearRect(0,0,360,360);radar(map,view,360,360,5.5,false)
+      map.resetTransform();map.clearRect(0,0,360,360);radar(map,view,360,360,5.5,false,atlas)
     }
     return view
   }

@@ -36,10 +36,16 @@ function atlas(name,accent,glow){
     const y=j*13
     panel(0,y,512,2,'#2e4050');panel(0,y+2,512,1,'#91a7bf')
     for(const x of [76,429])bolt(x,y+4)
+    for(const x of [92,375]){
+      panel(x,y+3,43,8,'#1b2632');panel(x+1,y+8,41,3,'#94a2ac')
+    }
   }
   for(const x of [0,457]){
     panel(x,0,55,512,steel);panel(x+5,0,45,512,'#151f28');panel(x+16,0,23,512,accent)
     for(let j=0;j<12;j++)panel(x+19,j*43+1,17,36,glow)
+  }
+  for(const x of [145,357]){
+    panel(x,0,10,512,'#152736');panel(x+6,0,4,512,'#798b99')
   }
   for(let y=133;y<500;y+=104)chevron(y)
   panel(56,17,400,63,'#101f32');panel(56,18,400,4,glow)
@@ -85,7 +91,7 @@ function atlas(name,accent,glow){
   tex.flipY=false;tex.anisotropy=4
   return tex
 }
-export function routes(group,site,plan,box,accent,glow){
+export function routes(group,site,plan,box,accent,glow,grain,map){
   const pos=[],uv=[],colors=[],indices=[]
   function quad(a,b,c,d,tx,ty,shade=1){
     const k=pos.length/3
@@ -143,7 +149,7 @@ export function routes(group,site,plan,box,accent,glow){
   geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   geometry.setIndex(indices)
   const skin=new T.ShaderMaterial({
-    uniforms:{atlas:{value:texture}},vertexColors:true,side:T.DoubleSide,
+    uniforms:{atlas:{value:texture},grain:{value:grain},climate:{value:map}},vertexColors:true,side:T.DoubleSide,
     vertexShader:`
       varying vec3 world,tint;
       varying vec2 coord;
@@ -152,7 +158,8 @@ export function routes(group,site,plan,box,accent,glow){
         gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
       }`,
     fragmentShader:`
-      uniform sampler2D atlas;
+      uniform sampler2D atlas,grain;
+      uniform float climate;
       varying vec3 world,tint;
       varying vec2 coord;
       void main(){
@@ -161,7 +168,15 @@ export function routes(group,site,plan,box,accent,glow){
         vec3 N=normalize(cross(dFdx(world),dFdy(world)));
         vec3 highlight=reflect(normalize(vec3(-.7,-.66,.91)),N);
         float polish=pow(max(0.,dot(normalize(dr),highlight)),35.);
-        vec3 result=base*tint+polish*vec3(.39,.37,.32);
+        vec2 plane=world.xz+world.y*vec2(.71,-.95);
+        float wear=texture2D(grain,plane*.038).x;
+        float oil=texture2D(grain,plane*vec2(.018,.006)).g;
+        vec3 key=climate<.5?vec3(.94,.77,.58):climate<1.5?vec3(.62,.91,1.):vec3(1.,.48,.19);
+        vec3 ambience=climate<.5?vec3(.74,.86,.96):climate<1.5?vec3(.66,1.,1.14):vec3(.99,.76,.69);
+        float grazing=pow(1.-abs(dot(N,normalize(dr))),3.);
+        vec3 result=base*tint*ambience*(.82+.18*wear+.21*oil);
+        result+=key*polish*.49+ambience*grazing*.25*oil;
+        result+=base*smoothstep(.73,.99,max(base.g,base.r))*.14;
         gl_FragColor=vec4(mix(result,vec3(.26,.39,.56),smoothstep(18.,129.,length(dr))*.86),1.);
       }`
   })

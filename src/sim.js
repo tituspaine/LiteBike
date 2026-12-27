@@ -1,5 +1,5 @@
 import {isGround} from './ground.js'
-import {balanceSkills,bandHint} from './sparring.js'
+import {balanceSkills,bandHint,waitForLane} from './sparring.js'
 import {dx,dz,wrap,turnRate,bearing,coord,bridge,seekDelta} from './heading.js'
 import { Combat,choice,gun } from './combat.js'
 import {MAPS,beginMatch,stepPregame,castVote,removeVoter,matchPacket} from './prematch.js'
@@ -165,10 +165,15 @@ export class World {
     const bots=[...this.riders.values()].filter(p=>p.bot&&!p.reserved)
     const preferred=bots.find(p=>p.color===cleanColor(color))
     if (this.objective) {
-      let balance=0
-      for (const q of this.riders.values()) if (!q.bot) balance+=q.team===1 ? 1 : -1
+      let balance=0,occupied=0
+      // A reconnecting pilot still owns a place on this team. Its stand-in
+      // can neither lose the seat to a new player nor skew side assignment.
+      for (const q of this.riders.values()) if (!q.bot || q.reserved) {
+        balance+=q.team===1 ? 1 : -1
+        occupied++
+      }
       const requested=cleanSide(side)
-      const seats=requested===1 ? this.humans+balance : this.humans-balance
+      const seats=requested===1 ? occupied+balance : occupied-balance
       side=this.private && requested && seats<this.capacity ? requested :
         balance>0 ? 2 : balance<0 ? 1 : requested || preferred?.team || randomInt(2)+1
     }
@@ -404,6 +409,7 @@ export class World {
     p.boostEnd = 0
     p.ready = this.tick
     p.lastTurn = -999
+    p.hunt=0
     p.steer=0;p.aim=p.nextAim=p.heading=null
     if (p.queue.length) p.ack = p.queue[p.queue.length-1][1]
     p.queue.length = 0
@@ -457,6 +463,12 @@ export class World {
       if (q===p || p.team && q.team===p.team || !this.alive(q) || this.tick<q.shieldEnd) continue
       const x=q.x-p.x,z=q.z-p.z
       const distance=Math.abs(x)+Math.abs(z)
+      if(!q.bot&&p.rivalId!==q.id&&o?.flags[p.team-1]?.carrier!==q.id){
+        if(waitForLane(this,p,q))continue
+        // New riders should be able to break a chase by doubling back.
+        // Lower tiers lose distant targets outside their forward view.
+        if((novice||regular)&&distance>(novice?40:75)&&x*dx(p.dir)+z*dz(p.dir)<0)continue
+      }
       // An approaching rider or a carrier is a better cutting opportunity
       // than a closer bike already moving away from us.
       const away=x*dx(q.dir)+z*dz(q.dir)
@@ -487,10 +499,12 @@ export class World {
     // a flag thief, while the carrier returns directly to base.
     const runner=(p.id+Math.floor(this.tick/(hz*12)))%3!==0
     if (o?.zones.length && (carrying || !target || runner && best>32)) {
+      p.hunt=0
       const zone=flag ? o.zones[carrying ? p.team-1 : 2-p.team] : o.zones[p.id%o.zones.length]
       x=zone.x-p.x;z=zone.z-p.z
       radius=zone.radius*.5
     } else if (target) {
+      if(p.hunt!==target.id)p.engagedAt=this.tick
       p.hunt=target.id
       x=target.x-p.x;z=target.z-p.z
       const reach=Math.abs(x)+Math.abs(z)
@@ -498,6 +512,7 @@ export class World {
       const ahead=Math.min(lead,this.ray(target.x,target.z,target.dir,lead,target.id))
       x+=dx(target.dir)*ahead;z+=dz(target.dir)*ahead
     } else {
+      p.hunt=0
       x=-p.x;z=-p.z
       radius=25
     }

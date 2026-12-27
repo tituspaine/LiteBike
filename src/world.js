@@ -363,7 +363,8 @@ vec3 showroomFloor(vec3 col,vec2 p,vec2 uv,float roughness,float streak){
   col+=vec3(.32,.42,.65)*(brushed*.68+.14*exp(-rim*15.));
   col*=1.-.58*(1.-smoothstep(0.,.012+aa,abs(r-2.53)));
   // Narrow, recessed running lights on the outer deck.
-  float arc=abs(fract(atan(p.x,p.y)*1.90986+.5)-.5);
+  float theta=atan(p.x,p.y);
+  float arc=abs(fract(theta*1.90986+.5)-.5);
   float trim=1.-smoothstep(.0,.012+aa,abs(r-2.66));
   col+=vec3(.48,.64,1.)*trim*(1.-smoothstep(.34,.38,arc))*.68;
   vec2 contact=vec2(b.x,abs(b.y+.02)-1.36);
@@ -384,6 +385,20 @@ vec3 showroomFloor(vec3 col,vec2 p,vec2 uv,float roughness,float streak){
     float amount=clamp(.51+.16*streak+.055*plate,.2,.78);
     col=mix(col,reflected*.91+col*.13,bike.a*amount);
   }
+  // The turntable sits in an annular bearing. Mark only the real rim so
+  // the calibration ticks vanish under the bike and the glass reflection.
+  if(r>2.42&&r<2.99){
+    float radial=clamp(aa*3.1,.012,.19);
+    float inset=1.-smoothstep(.054,.066+aa,abs(r-2.755));
+    float tick=1.-smoothstep(.032,.044+radial,abs(fract(theta*22.9183+.5)-.5));
+    float outer=1.-smoothstep(.026,.041+aa,abs(r-2.876));
+    float rivet=1.-smoothstep(.01,.025+aa,length(vec2(arc*1.47,r-2.876)));
+    col=mix(col,vec3(.034,.041,.067),inset*.78);
+    col+=inset*tick*mix(vec3(.39,.43,.54),livery,1.-smoothstep(.03,.052,arc));
+    col+=outer*(vec3(.15,.17,.22)+streak*.112)*(1.-smoothstep(.43,.45,arc));
+    col+=vec3(.48,.59,.68)*rivet;
+    col+=livery*(1.-smoothstep(.003,.016+aa,abs(r-2.937)))*smoothstep(.36,.39,arc);
+  }
   return col;
 }`
 
@@ -395,13 +410,13 @@ vec3 asphalt(vec2 p,vec3 ray,float dist) {
   vec2 tex=p/(2.*size)+.5;
   vec4 light=texture2D(road,tex,-.58);
   vec2 lane=vec2(dot(p,vec2(.804,-.595)),dot(p,vec2(.595,.804)));
-  float grit=noiseT(p*.128);
+  float grit=noiseT(p*.084);
   float rough=noiseT(lane*vec2(.014,.075));
   float cloud=noiseT(p*.0028);
   float height=-ray.y/max(.01,dist);
   float horizon=1.-smoothstep(.01,.73,height);
-  float puddle=smoothstep(.36,.69,cloud*.72+rough*.21+grit*.13);
-  float warp=(rough-.5)*.182+(grit-.5)*.088;
+  float puddle=smoothstep(.32,.76,cloud*.61+rough*.33+grit*.12);
+  float warp=((rough-.5)*.116+(grit-.5)*.061)*(1.28-.65*puddle);
   float a=angle(ray.xz);
   vec3 sky=texture2D(panorama,vec2(.5+a*.15915494+warp*.021,max(.01,height*1.47+warp)),1.45).rgb;
   vec3 rock=vec3(.095,.104,.149);
@@ -420,8 +435,14 @@ vec3 asphalt(vec2 p,vec3 ray,float dist) {
   // Chipped reflective lane lettering and tyre wear.
   vec3 col=mix(rock,light.rgb,inside*light.a*(.86+.14*grit));
   col*=.85+.225*grit+.11*rough;
-  col+=vec3(.106,.113,.121)*(grit-.5)+.067*(rough-.5);
-  col+=sky*wet*(.17+.65*horizon)*(.50+.52*puddle+.19*(rough-.5))*(1.-.54*light.a);
+  col+=vec3(.058,.066,.076)*(grit-.5)+.034*(rough-.5);
+  col+=sky*wet*(.17+.69*horizon)*(.51+.49*puddle+.19*(rough-.5))*(1.-.54*light.a);
+  // A broken specular lobe on chipped wet patches. Reuse the same
+  // aggregate samples for the different surface finishes.
+  float frost=stage>.5&&stage<1.5?.76:.08;
+  float sheen=smoothstep(.51,.89,puddle+.29*(grit-.5));
+  col+=vec3(.122,.154,.175)*sheen*(.16+frost+.47*horizon);
+  col*=1.-(.076+frost*.062)*smoothstep(.72,.87,rough*.64+grit*.36);
   float spot=1.-smoothstep(.01,.157,abs(a-(stage>.5?.325:.028)+warp*.41));
   col+=vec3(1.,.566,.279)*spot*(.025+.34*puddle)*(.54+grit)*horizon;
   // Cast drainage seams are angle-filtered so fast pans do not shimmer.
@@ -438,6 +459,17 @@ vec3 asphalt(vec2 p,vec3 ray,float dist) {
   vec2 stripe=1.-smoothstep(vec2(.067),.081+fw*vec2(6.,8.),roadEdge);
   vec3 paint=stage>1.5?vec3(1.,.846,.623):vec3(.62,.84,1.);
   col+=paint*cutoff*inside*max(stripe.x,stripe.y)*(.21+.14*grit);
+  // Recessed steel slot drains and reflective studs give the approach to
+  // each intersection a readable scale. Filter them at distance.
+  vec2 drain=abs(abs(p)-8.21);
+  float laneDist=min(drain.x,drain.y);
+  float u=drain.x<drain.y?p.y:p.x;
+  float filterWidth=clamp(fwidth(u),.013,.21);
+  float vents=1.-smoothstep(.05,.05+filterWidth,abs(mod(u+.16,.32)-.16));
+  float slots=(1.-smoothstep(.125,.21,laneDist))*cutoff*inside;
+  col=mix(col,vec3(.029,.037,.052)+paint*(.13+.055*grit)*(1.-vents),slots);
+  float stud=1.-smoothstep(.079,.14+filterWidth,abs(mod(u+2.5,5.)-2.5));
+  col+=paint*slots*stud*(.67+.17*grit);
   float gap=abs(size-max(abs(p.x),abs(p.y)));
   float marks=step(.5,fract(dot(p,vec2(.24))));
   col+=vec3(1.,.233,.087)*(max(0.,1.-gap*.195)*.4+marks*(1.-smoothstep(.07,.59,abs(gap-2.)))*.7);
@@ -640,6 +672,7 @@ function makeBoundary(uniforms) {
 export function makeWorld(scene,renderer) {
   const low=renderer.capabilities.maxTextureSize<4096 || (navigator.deviceMemory||8)<4
   const mobile=low||navigator.maxTouchPoints>1||matchMedia('(pointer:coarse)').matches
+  const still=matchMedia('(prefers-reduced-motion: reduce)').matches
   const city=cityTexture(mobile), studio=studioTexture(), grain=grainTexture()
   scene.environment=studio
   scene.environmentIntensity=1.08
@@ -815,7 +848,7 @@ export function makeWorld(scene,renderer) {
     u.base.value=menu?T.MathUtils.clamp(Math.tan(pitch+Math.atan((.044+proj[9])/proj[5])),-.24,-.03):0
     u.scaleY.value=menu?T.MathUtils.clamp(3.73/proj[5],.75,1.34):1.1
     ground.material=menu?deck:asphalt
-    streets.update(u.stage.value,size,menu,camera,hero,t)
+    streets.update(u.stage.value,size,menu,camera,hero,t,still||!!renderer.userData?.compact)
     cache.update()
     sky.visible=menu||forward.y>-.99
     boundary.visible=!menu
@@ -853,5 +886,5 @@ export function makeWorld(scene,renderer) {
     edge.color.set([0x92acff,0x4fa5ff,0xffa03c][i])
     sun2.color.copy(sunset.color);edge2.color.copy(edge.color)
   }
-  return {update,reflect,dispose,setStage}
+  return {update,reflect,dispose,setStage,skyTexture:cache.texture}
 }

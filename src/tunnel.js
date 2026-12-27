@@ -47,7 +47,8 @@ function hangar(scene,u){
       box(s*10.328,4.49,z+1.68,.065,.068,2.94,3)
       box(s*9.952,.331,z+1.68,.065,.094,2.76,3)
       box(s*10.039,3.076,z+1.68,.555,.174,3.19,1)
-      for(let j=0;j<5;j++)box(s*9.959,.6+j*.094,z+1.68,.041,.036,2.23,0)
+      // The grille is part of the service panel finish. No boxes per slat.
+      box(s*9.959,.789,z+1.68,.041,.42,2.23,4)
     }
   }
   // Thin columns begin beyond the riders, leaving the camera rail clear.
@@ -59,6 +60,11 @@ function hangar(scene,u){
       box(x,2.46,z-.26,.086,3.964,.053,2)
       box(x,.379,z,.394,.738,.654,5)
       box(x,3.809,z-.34,.209,.042,.042,3)
+      if(i<2){
+        box(x,3.217,z-.29,.315,.817,.116,4)
+        box(x,3.144,z-.364,.154,.27,.061,6)
+        box(x,.17,z-.343,.326,.037,.047,3)
+      }
       for(let k=-1;k<=1;k+=2){
         box(x+k*.61,5.392,z,.244,1.931,.441,0,-k*PI/4)
         box(x+k*.71,5.273,z-.21,.062,1.584,.098,3,-k*PI/4)
@@ -92,7 +98,7 @@ function hangar(scene,u){
         float f=length(v);
         float bleed=.9+.08*cos(p.z*1.87-clock*1.44);
         float edge=smoothstep(5.2,6.,p.y);
-        float louvers=.59+.38*smoothstep(.03,.43,fract(p.y*4.72));
+        float louvers=.28+.68*smoothstep(.03,.43,fract(p.y*7.32));
         float caution=step(.51,fract((p.y+p.z)*2.3+p.x));
         vec3 color=vec3(.043,.052,.082)+wash*.061;
         if(k<.5)color*=.48;
@@ -100,9 +106,13 @@ function hangar(scene,u){
         else if(k<2.5)color=wash*bleed*.82+vec3(.061);
         else if(k<3.5)color=vec3(.596,.642,.748)*bleed;
         else if(k<4.5)color*=louvers*light;
-        else color=mix(color*.4,vec3(.62,.44,.219),caution*step(1.04,p.y));
-        float mist=smoothstep(3.,34.,f)*.92;
-        gl_FragColor=vec4(mix(color,vec3(.087,.106,.163)+.204*wash,mist),1.);
+        else if(k<5.5)color=mix(color*.4,vec3(.62,.44,.219),caution*step(.42,p.y));
+        else color=vec3(1.,.38,.067);
+        float mist=smoothstep(4.,33.,f)*.89;
+        float key=.5+.5*cos((p.z-clock*2.86)*1.4);
+        float low=1.-smoothstep(.03,1.6,p.y);
+        color+=wash*key*low*.17;
+        gl_FragColor=vec4(mix(color,vec3(.029,.046,.084)+.138*wash,mist),1.);
       }`
   })
   const shell=new T.InstancedMesh(geo,steel,attr.length)
@@ -135,8 +145,10 @@ function runway(scene,u){
         vec3 view=cameraPosition-P;
         float distance2=dot(view,view);
         vec2 p=P.xz;
-        float speck=grain(floor(p*167.));
-        float marks=grain(floor(p*vec2(3.4,88.)));
+        vec2 width=fwidth(p);
+        float speck=mix(grain(floor(p*136.)),.5,smoothstep(.005,.044,max(width.x,width.y)));
+        float marks=mix(grain(floor(p*vec2(3.4,56.))),.5,smoothstep(.012,.072,width.y));
+        float scar=grain(floor(p*vec2(8.,3.)));
         float seam=abs(mod(p.y+1.06,2.12)-1.06);
         float x=abs(mod(p.x+1.715,3.43)-1.715);
         float border=streak(x-1.65,.068);
@@ -145,7 +157,7 @@ function runway(scene,u){
         float spot=streak(mod(ray.y+1.68,3.36)-1.68,.184);
         float key=streak(mod(ray.x+2.12,4.24)-2.12,.52);
         float bars=streak(mod(ray.x,3.43)-1.715,.257);
-        float wet=.71+.14*speck+.11*marks-.116*mat;
+        float wet=.62+.19*speck+.132*marks-.116*mat+.091*scar;
         vec3 base=vec3(.079,.092,.135);
         base+=wash*(.12+.46*border+.28*bars+.13*spot);
         base+=vec3(.75,.85,1.)*(spot*key*.34+.17*key);
@@ -153,6 +165,11 @@ function runway(scene,u){
         float guide=streak(x-1.468,.012)*step(.25,mod(p.y,2.12));
         float stripe=streak(x-1.304,.061)*step(.8,fract(p.y*2.44))*.58;
         base+=wash*guide*.71+(stripe+.6*streak(x-1.53,.007))*vec3(.49,.54,.59);
+        // Recessed starting rails with a broken highlight on the wet metal.
+        float slot=(1.-smoothstep(.065,.081,abs(x-1.106)))*(1.-smoothstep(.04,.095,width.x));
+        base=mix(base,vec3(.024,.039,.061)+wash*(.074+.124*speck),slot);
+        base+=vec3(.38,.68,1.)*slot*step(.72,fract(p.y*1.19))*streak(x-1.127,.014);
+        base+=wash*.116*mat*streak(p.y-.37,1.97);
         gl_FragColor=vec4(mix(base,vec3(.071,.094,.141)+wash*.19,smoothstep(140.,600.,distance2)),1.);
       }`
   }))
@@ -333,6 +350,12 @@ export function arenaIntro(renderer,environment){
       aura.add(x,3.706,6.17,6.91,.155,ice,.352)
       aura.add(x,1.83,10.82,3.38,9.37,hue,.13)
       aura.add(x,4.48,6.21,7.55,2.89,ice,.092)
+      // The gantry lamps sweep down the launch lane in sequence.
+      const power=.17+.39*fade(2.84,3.64,t)
+      const z=6.42-((reduced?0:t)*4.4%11)
+      aura.add(x,3.144,6.26,1.58,1.76,amber,.57)
+      aura.add(x,.032,z,1.36,5.947,hue,power,true)
+      aura.add(x,.044,z,1.86,.253,ice,power+.17,true)
     }
     for(let j=0;j<count;j++){
       const {actor,pod,paint,time:a,shot}=team[j]
@@ -351,6 +374,14 @@ export function arenaIntro(renderer,environment){
       const head=z-1.712
       aura.add(x,1.198,head,1.66,.675,ice,.32+.17*rev)
       aura.add(x,1.182,head,3.02,.048,ice,.526)
+      if(!reduced){
+        const w=fade(.18,.44,a)*(1.-fade(1.35,1.95,a))
+        // A little water kicked up by the sole on each new foot plant.
+        for(const boot of actor.boots)if(boot.position.y<.16){
+          const b=boot.position
+          aura.add(x+b.x,.061,z+b.z,.72,.157,ice,w*(.16-b.y)*3.41)
+        }
+      }
       if(a>1.59&&a<2.2){
         const hand=actor.slider.position
         aura.add(x+hand.x,hand.y,z+hand.z-.14,.514,.514,paint,.64*Math.sin(PI*fade(1.59,2.2,a)))

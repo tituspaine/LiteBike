@@ -80,3 +80,33 @@ test('a boosted corner transitions back to a neutral turntable pose',()=>{
   bike.userData.showroom(true)
   for(const key of ['lean','boost','suspension'])assert.equal(u[key].value,0)
 })
+
+test('packed bike buffers retain rig tags and the suspension resets on returning to the garage',()=>{
+  const bike=makeBike()
+  bike.userData.configure(4,3)
+  for(const race of [false,true]){
+    bike.userData.race(race)
+    bike.traverseVisible(o=>{
+      const attrs=o.geometry?.attributes
+      if(!attrs?.surface)return
+      const {surface,normal,position}=attrs
+      const bytes=surface.array.byteLength+normal.array.byteLength+position.array.byteLength
+      assert.ok(bytes<=position.count*24)
+      assert.equal(normal.normalized,true)
+      assert.equal(surface.normalized,false)
+      assert.ok(surface.array instanceof Uint8Array)
+      for(let i=3;i<surface.array.length;i+=4){
+        const tag=surface.array[i]
+        assert.ok(tag<80&&(tag&15)<=11)
+      }
+    })
+  }
+  const u=bike.children[0].material.uniforms
+  bike.userData.motion(.01,.032,0,false)
+  assert.equal(u.transfer.value,.032)
+  bike.userData.motion(.03,-.03,.01,true)
+  assert.equal(u.transfer.value,0)
+  bike.userData.motion(-.009,-.015,0,false)
+  bike.userData.showroom(true)
+  assert.equal(u.transfer.value,0)
+})

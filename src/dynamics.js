@@ -42,7 +42,8 @@ export class Chase {
     // rear to slide into view on a flick, and catch up faster on snap turns.
     const diff=angle(this.yaw,this.look)
     this.look+=diff*damp(reduced?80:Math.abs(diff)>.65?30:18,dt)
-    this.throttle+=((p.boost>0?1:0)-this.throttle)*damp(p.boost>0?11:6,dt)
+    const boostStep=((p.boost>0?1:0)-this.throttle)*damp(p.boost>0?11:6,dt)
+    this.throttle+=boostStep
     const target=reduced?0:clamp(-.51*steer+diff*.32,-.61,.61)
     // Closed form critically damped lean; stable across dropped frames.
     const offset=this.bank-target, rate=26
@@ -51,7 +52,7 @@ export class Chase {
     this.bankSpeed=(this.bankSpeed-rate*speed*dt)*fall
     this.roll+=(this.bank*.068-this.roll)*damp(10,dt)
     this.shift+=(this.bank*.86-this.shift)*damp(13,dt)
-    this.shock*=Math.exp(-dt*12)
+    this.shock=reduced?0:clamp(this.shock*Math.exp(-dt*9)+boostStep*.074,-.038,.038)
     this.kick*=Math.exp(-dt*21)
     this.fork=reduced?0:Math.sin(this.travel*.82)*.009+Math.sin(this.travel*1.94)*.005
     this.bodyYaw=this.yaw-.27*Math.sin(angle(this.yaw,this.look))

@@ -27,7 +27,18 @@ export class GroundView {
   apply(packet,t){
     if(packet.id){
       this.id=packet.id;this.room=packet.room
-      this.rows.clear();this.events.length=0
+      this.rows.clear();this.events.length=0;this.cursor=undefined;this.last=t
+    }
+    // Remote poses are time-stamped by the 30 Hz simulation. Correct for
+    // small bursts of late packets without moving the view backwards.
+    const gap=packet.tick-this.state.tick
+    if(packet.id||!Number.isFinite(gap)||gap<0||gap>9||t-this.snapshot>400){
+      this.origin=t
+      this.cursor=undefined
+    }else{
+      const expected=this.origin+gap*1000/30
+      const error=t-expected
+      this.origin=expected+Math.max(-9,Math.min(2,error*(error<0?.28:.045)))
     }
     const next=new Map()
     for(const p of packet.players){
@@ -46,6 +57,12 @@ export class GroundView {
         Object.assign(this.stick,{dir:p.dir,pitch:0,x:0,z:0,sprint:false})
         this.epoch=(this.epoch||0)+1
       }
+      if(this.id!==p.id&&!p.dead){
+        const history=row.history=!reset&&this.cursor!==undefined&&old.history||[]
+        if(history.length&&history[history.length-1].tick===packet.tick)history.pop()
+        history.push({tick:packet.tick,x:p.x,y:p.y||0,z:p.z,dir:p.dir,pitch:p.pitch||0})
+        if(history.length>6)history.shift()
+      }
       next.set(row.id,row)
       if(this.id===p.id)this.pose=p
     }
@@ -60,7 +77,11 @@ export class GroundView {
     this.last=t
     const me=this.rows.get(this.id),s=this.state,a=this.stick
     const players=[...this.rows.values()]
-    const other=1-Math.exp(-dt*24)
+    // One normal packet of lookback. A maximum of six poses covers
+    // reordered arrival times following a short stall. Never extrapolate
+    // opponents past a wall. Local movement stays on the prediction path.
+    const at=s.tick+Math.max(0,(t-this.origin)*.03)-(status==='live'?2:1)
+    this.cursor=Math.min(s.tick,Math.max(this.cursor??at,at))
     for(const p of players){
       if(p.dead)continue
       if(p===me){
@@ -98,9 +119,13 @@ export class GroundView {
           p.x=p.tx;p.z=p.tz;p.dir=p.td;p.y=p.vy=0
         }
       }else{
-        p.x+=(p.tx-p.x)*other;p.z+=(p.tz-p.z)*other
-        p.y+=((p.ty||0)-p.y)*other
-        p.dir=wrap(p.dir+(wrap(p.td-p.dir+2)-2)*other)
+        const q=p.history
+        while(q.length>2&&q[1].tick<=this.cursor)q.shift()
+        const a=q[0],b=q[1]||a
+        const u=a===b?0:Math.max(0,Math.min(1,(this.cursor-a.tick)/(b.tick-a.tick)))
+        p.x=a.x+(b.x-a.x)*u;p.z=a.z+(b.z-a.z)*u
+        p.y=a.y+(b.y-a.y)*u;p.pitch=a.pitch+(b.pitch-a.pitch)*u
+        p.dir=wrap(a.dir+(wrap(b.dir-a.dir+2)-2)*u)
       }
       p.eye=eyeHeight(p)
     }

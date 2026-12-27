@@ -182,10 +182,16 @@ function fences(scene){
     uniforms.clock.value=reduced?0:t
     uniforms.overhead.value=overhead?1:0
     uniforms.player.value.set(f.me.x,f.me.z)
-    // Cull only segments fully behind the chase camera. Allow for the
-    // floor halo and camera tilt, including during recoil and a bank.
+    // Clip the entire chord against the left/right camera planes. Reject
+    // only when both ends lie outside the same plane. Keep a two metre
+    // allowance for the bloom, side caps and body roll at either end.
     const a=camera.matrixWorldInverse.elements
     const nx=a[2],nz=a[10],back=2.3-a[14]+2*Math.abs(a[6])
+    const sx=camera.projectionMatrix.elements[0]
+    const lx=nx+sx*a[0],lz=nz+sx*a[8],rx=nx-sx*a[0],rz=nz-sx*a[8]
+    const margin=2.2*Math.sqrt(1+sx*sx)-a[14]
+    const left=margin-sx*a[12]+2*Math.abs(a[6]+sx*a[4])
+    const right=margin+sx*a[12]+2*Math.abs(a[6]-sx*a[4])
     active.clear()
     for(const b of f.players)if(!b.dead&&!b.out)active.set(b.id,1.9)
     let k=0
@@ -203,7 +209,10 @@ function fences(scene){
         active.delete(r.id)
       }
       if(x===x2&&z===z2)continue
-      if(!overhead&&x*nx+z*nz>back&&x2*nx+z2*nz>back)continue
+      if(!overhead&&(
+        (x*nx+z*nz>back&&x2*nx+z2*nz>back)||
+        (x*lx+z*lz>left&&x2*lx+z2*lz>left)||
+        (x*rx+z*rz>right&&x2*rx+z2*rz>right)))continue
       if(k===data.length)break
       const c=paints[r.color]
       data[k++]=x;data[k++]=z;data[k++]=x2;data[k++]=z2
@@ -234,6 +243,7 @@ export class Display{
     this.camera=new T.PerspectiveCamera(32,1,.09,2000)
     this.world=makeWorld(scene,renderer);this.objectives=objectives(scene)
     const bike=this.bike=makeBike(COLORS[color])
+    bike.userData.sky(this.world.skyTexture)
     this.cycle=new T.Group()
     this.cycle.add(bike,shadow());scene.add(this.cycle)
     this.world.reflect(bike)
@@ -249,6 +259,7 @@ export class Display{
   inLobby(showing){
     if(this.showing===showing)return
     this.showing=showing
+    if(showing)ctx.clearRect(0,0,this.w,this.h)
     this.prepToken++;this.previewUntil=this.hitUntil=0;this.chase.fresh=true
     if(!showing){
       this.bike.userData.showroom?.(false)
@@ -324,6 +335,7 @@ export class Display{
     if(this.expanded!==large)this.resize()
     table.step(time*1000)
     cycle.position.set(0,0,0);cycle.rotation.set(0,table.yaw,0);bike.rotation.set(0,0,0);bike.position.y=0
+    bike.userData.breathe(reduced?0:Math.sin(time*2.15))
     const angle=.53,range=mobile?8.7:7.72,tilt=table.pitch
     const horiz=range*Math.cos(tilt)
     c.position.set(-Math.cos(angle)*horiz,.974+Math.sin(tilt)*range,-Math.sin(angle)*horiz)
@@ -404,8 +416,11 @@ export class Display{
       cycle.position.set(x,0,z);cycle.rotation.y=chase.bodyYaw
       const roll=chase.bank
       bike.rotation.z=roll
-      bike.rotation.x=reduced?0:chase.fork*.4-chase.kick*.12+.014*this.boost
-      bike.position.y=chase.fork+.035*Math.abs(roll)
+      // Weight transfer moves the sprung body and rider. The tire contact
+      // stays still, even when the front suspension settles after a boost.
+      bike.rotation.x=0
+      bike.position.y=.035*Math.abs(roll)
+      bike.userData.motion(chase.fork,chase.shock,chase.kick,reduced)
       bike.userData.update?.(dt,m.speed,t,roll,this.boost)
       const rush=f.speed>45?1:0
       const wide=cap((w/h-1.6)*1.5,0,1)
@@ -531,7 +546,7 @@ export class Display{
     if(f?.me||this.track)ctx.clearRect(0,0,this.w,this.h)
     if(f?.me)this.race(f,dt,t);else this.dock(t)
     if(!f?.me)this.bike.userData.update?.(dt,0,t)
-    this.objectives(f,t);this.effects(f,t,this.previewUntil,this.chase,reduced,this.near)
+    this.objectives(f,t);this.effects(f,t,this.previewUntil,this.chase,reduced,this.near,this.tactical||this.renderer.userData.compact)
     if(!f?.me)this.camera.updateMatrixWorld()
     this.world.update(this.camera,t,f?.size||256,!f?.me)
     this.renderer.render(this.scene,this.camera)

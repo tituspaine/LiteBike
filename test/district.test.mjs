@@ -54,6 +54,12 @@ test('district meshes fit the phone budget and follow the same collision plan at
       for(const attr of Object.values(geometry.attributes))assert.ok(attr.array.every(Number.isFinite))
     })
     assert.ok(draws<=4&&triangles<22000)
+    const particles=group.children[2].geometry
+    map.update(stage,size,false,camera,null,.33,true)
+    assert.ok(particles.drawRange.count>0&&particles.drawRange.count<particles.index.count)
+    map.update(stage,size,false,camera,null,.67,false)
+    assert.equal(group.children[2].geometry,particles)
+    assert.equal(particles.drawRange.count,Infinity)
     map.update(stage,size,true,camera,null,1)
     assert.equal(group.visible,false)
     camera.position.y=60

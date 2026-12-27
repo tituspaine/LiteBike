@@ -4,7 +4,7 @@
 import {dx,dz,bearing,wrap} from './heading.js'
 
 import {RelayRules} from './relay-rules.js'
-import {balanceSkills,bandHint} from './sparring.js'
+import {balanceSkills,bandHint,waitForLane} from './sparring.js'
 import {Ordnance,obscured} from './ordnance.js'
 import {hasTerrain,terrain,terrainRay,SLAB,heightAt} from './terrain.js'
 import {respawnKit} from './field-kit.js'
@@ -317,11 +317,17 @@ export class Ground {
       const [x,z]=pads[i]
       if(p.team && (p.team===1)!==(x<0))continue
       let score=-i*.3+Math.random()
+      if(p.deaths&&this.relay?.exposedLane(this,p.team,x,z))score-=8
       for(const q of this.riders.values()){
         if(p===q||q.hp<=0)continue
         const d=Math.hypot(x-q.x,z-q.z)
         if(d<4)score-=100
-        if(!p.team||p.team!==q.team)score-=Math.max(0,23-d)
+        if(!p.team||p.team!==q.team){
+          score-=Math.max(0,23-d)
+          // On redeploy prefer a sheltered pad to a firing lane. Only
+          // consider enemy sight near this spawn, never change damage.
+          if(p.deaths&&d<35&&!sightBlocked(this.map,this.broken,q,{x,z},this.elevated))score-=6
+        }
       }
       if(score>best){best=score;pad={x,z}}
     }
@@ -330,7 +336,7 @@ export class Ground {
       y:0,vy:0,floor:0,jump:false,jumpIn:0,slidePressed:false,slide:0,slideIn:0,sprint:false,sprintUntil:0,
       rounds:[equipped(p.primary,p.mod).mag,guns[4].mag],reloadEnd:0,fireAt:0,respawnTick:0,shieldEnd:this.tick+ticks(1.5),
       history:new Float64Array(6),samples:0,lastInput:-Infinity,held:false,tap:null,swap:false,load:false,swapAt:0,lastHit:this.tick,
-      nextThink:0,focus:0,lock:0,patrol:p.id%3,sighting:null,stuck:0,avoid:0})
+      nextThink:0,focus:0,lock:0,patrol:p.id%3,sighting:null,stuck:0,avoid:0,rest:0})
     this.ordnance.spawn(this,p)
     if(p.bot&&this.elevated){
       p.climbing=false
@@ -443,6 +449,7 @@ export class Ground {
       if(q===p||q.hp<=0||p.team&&q.team===p.team)continue
       const d=distance(p,q)
       if(d>=dist || this.tick<q.shieldEnd)continue
+      if(waitForLane(this,p,q))continue
       if(obscured(this.ordnance.clouds,p,q))continue
       if(sightBlocked(this.map,this.broken,p,q,this.elevated))continue
       target=q;dist=d
@@ -502,14 +509,25 @@ export class Ground {
       p.avoid--
     }
     if(visible){
+      const yaw=bearing(visible.x-p.x,visible.z-p.z)
+      const facing=p.bike?p.aim:p.dir,delta=wrap(yaw-facing+2)-2
       if(visible.id!==p.focus){
         p.focus=visible.id
-        p.lock=this.tick+ticks((novice?.85:regular?.5:.25)+.29*Math.random())
+        p.engagedAt=this.tick
+        // Hearing someone behind you is different from having a bead on
+        // them. Turn first, then acquire the target before opening fire.
+        const turn=Math.abs(delta)*(novice?.32:regular?.21:.08)
+        p.lock=this.tick+ticks((novice?1.04:regular?.64:.25)+turn+.29*Math.random())
       }
-      const base=this.relay?(novice?.22:regular?.12:.105):(novice?.117:regular?.053:.023)
+      const base=this.relay?(novice?.23:regular?.15:.105):(novice?.13:regular?.068:.023)
       const err=(base+Math.min(.045,.45/Math.max(1,sight)))*(p.weapon===3?.8:1)
-      p.aim=wrap(bearing(visible.x-p.x,visible.z-p.z)+(Math.random()-.5)*2*err)
-      p.held=this.tick>=p.lock&&(!novice&&!regular||Math.random()<(novice?.58:.84))
+      const maxTurn=(p.bike?.6:1)*(novice?.68:regular?.86:2)
+      p.aim=wrap(facing+clamp(delta+(Math.random()-.5)*2*err,-maxTurn,maxTurn))
+      p.held=this.tick>=p.lock&&this.tick>=p.rest&&Math.abs(delta)<=maxTurn&&
+        (!novice&&!regular||Math.random()<(novice?.53:.79))
+      // Allow one short volley, then lower the gun to recover. Never
+      // change the weapon, projectile or cooldown used by the transfer seat.
+      if(p.held&&novice&&p.weapon<2)p.rest=p.nextThink+1
     }else{
       p.focus=0;p.aim=bearing(fx,fz)
       let breach=null,nearest=Math.min(8,d)

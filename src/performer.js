@@ -52,15 +52,26 @@ function armorSurface(palette,paint,pulse){
         float edge=pow(max(0.,1.-dot(v,n)),3.);
         float q=pow(max(0.,refl.y),3.);
         float side=ribbon(abs(refl.x)-.814,.045);
-        float grain=(sin((P.z+P.x)*960.)+sin(P.y*868.))*.5;
+        // Band-limit the fabric to the pixel footprint. The visor and
+        // clearcoat use the tunnel lights instead of glittering at distance.
+        vec2 cloth=vec2(P.z+P.x,P.y)*143.;
+        vec2 fw=fwidth(cloth);
+        float grain=(sin(cloth.x*6.28)+sin(cloth.y*6.28))*.5*(1.-smoothstep(.24,.54,max(fw.x,fw.y)));
         vec3 glow=mix(vec3(.38,.57,1.),paint,.66);
         vec3 key=vec3(.68,.82,1.)*(.175+max(0.,dot(n,vec3(.5,.635,-.58)))*1.21);
         vec3 rim=glow*max(0.,dot(n,vec3(-.74,.41,.52)))+vec3(.86,.43,.205)*max(0.,dot(n,vec3(.82,.22,.51)));
-        vec3 lit=coat.rgb*(key+2.1*rim)*(1.+grain*.081);
+        vec3 lit=coat.rgb*(key+1.82*rim)*(1.+grain*.135);
         lit+=vec3(.15,.23,.38)*(q*.26+side*.19)*(.34+metal);
         lit+=edge*(rim*.74+vec3(.115,.149,.18));
         lit+=vec3(.79,.865,1.)*ribbon(refl.y-.627,.045+glass*.03)*(.033+metal*.44);
         lit+=vec3(.038,.05,.08)*ribbon(refl.y+.124,.045);
+        // Recessed joints and hard clearcoat highlights. Multiply the
+        // ambient side below each plate, keeping LEDs at full brightness.
+        float up=smoothstep(-.7,.5,n.y);
+        float ceramic=1.-step(-.5,coat.a);
+        float bank=ribbon(abs(refl.x)-.69,.022)*smoothstep(.06,.4,refl.y);
+        lit=lit*(.46+.6*up)+vec3(.55,.76,1.)*bank*(.4*ceramic+.36*metal);
+        lit+=glow*(edge*.22+q*.051)*ceramic;
         if(glass>.5){
           // Project the tunnel's staggered light banks onto smoked glass.
           // A narrow crown picks up the ceiling. The lower half stays dark.
@@ -77,6 +88,12 @@ function armorSurface(palette,paint,pulse){
           lit+=vec3(.58,.73,.94)*(.51*rail+.83*strobe)*gap;
           lit+=paint*(.27*strip+.116*ribbon(grid.y+.18,.018)*gap);
           lit+=vec3(.31,.091,.024)*ribbon(grid.x-.53,.024)*smoothstep(-.13,.36,grid.y);
+          float corners=smoothstep(.28,.85,abs(refl.x));
+          float neon=ribbon(abs(grid.x)-.68,.031)*gap;
+          float seal=smoothstep(.004,.019,min(.061-P.y,P.y+.087));
+          lit+=glow*(.095*overhead+.297*neon)*seal;
+          lit+=vec3(.049,.022,.103)*corners*(1.-overhead);
+          lit*=.47+.53*seal;
         }
         lit=mix(lit,paint*(.89+.12*pulse)+vec3(.035),lamp);
         lit=mix(lit,vec3(.026,.035,.058),.33*smoothstep(7.,21.,length(V)));
@@ -137,7 +154,8 @@ export function performer(){
   // Helmet with a recessed chin, brow, tinted wraparound shield and comms.
   shell(helmet,armor,[[-.215,.11,.141,-.044],[-.165,.191,.218,-.067],[-.1,.229,.247,-.043],
     [.053,.246,.243,-.02],[.117,.214,.204],[.188,.135,.141],[.213,.065,.071],[.217,.001,.001]],PI,20)
-  shell(helmet,glass,[[-.087,.237,.261,-.044],[-.031,.256,.273,-.045],[.03,.256,.263,-.033],[.061,.249,.248,-.023]],1.76,22)
+  shell(helmet,glass,[[-.087,.237,.261,-.044],[-.055,.249,.271,-.046],[-.031,.256,.273,-.045],
+    [0,.258,.271,-.041],[.03,.256,.263,-.033],[.061,.249,.248,-.023]],1.76,32)
   shell(helmet,light,[[.056,.253,.249,-.026],[.073,.244,.241,-.024]],1.92,22)
   shell(helmet,trim,[[-.186,.164,.181,-.097],[-.14,.207,.232,-.063],[-.115,.232,.254,-.042]],.79)
   shell(helmet,light,[[-.163,.18,.226,-.066],[-.15,.192,.232,-.064]],.48,9)
@@ -329,6 +347,10 @@ export function performer(){
     paint.set(color)
     pulse.value=fade(1.71,2.11)
     const glance=Math.sin(PI*fade(.51,1.593))*style
+    const check=Math.sin(PI*fade(1.49,2.16))
+    const settle=Math.sin(PI*fade(3.095,3.46))
+    const rev=fade(3.35,3.63),brace=fade(3.88,4.12)
+    const recoil=Math.sin(PI*fade(3.647,3.841))
     const breath=Math.sin(t*4.19+style*2.36)
     // Decelerate into a split stance, rolling the heel at each footfall.
     const stride=t<1.7?t*3.1-Math.max(0,t-1.32)**2*(.27/.38**2):5
@@ -344,15 +366,16 @@ export function performer(){
     mesh.boundingSphere.center.copy(root)
     sample(angle,t,bendKeys)
     torso.position.copy(root)
-    torso.position.y+=.006*inhale
-    torso.rotation.set(angle.x+.016*Math.cos(phase*2)*walk-.033*zipIn*(1-pull),
+    torso.position.y+=.006*inhale-.043*settle+.009*rev*Math.sin(t*39)
+    torso.position.z+=.062*recoil-.044*brace
+    torso.rotation.set(angle.x+.016*Math.cos(phase*2)*walk-.033*zipIn*(1-pull)-.045*brace+.072*recoil,
       side*(angle.y-.127*Math.cos(phase-.27)*walk+.086*glance+.116*zipIn*(1-pull)),
       side*(angle.z+.035*Math.sin(phase)*walk+.027*pull*(1-release)),'YXZ')
     pelvis.rotation.set(0,side*(.125*Math.cos(phase)*walk+.203*arc),side*.067*arc)
     local(helmet.position,0,.881,-.056)
     helmet.position.y+=.013*lean-.009*Math.cos(2*phase-.36)*walk
-    helmet.rotation.set(-.008-.208*zipIn*(1-pull)-.168*arc+.059*ride,
-      side*(.07*Math.sin(phase*.52)*walk-.513*glance+.18*zipIn*(1-pull)+.49*Math.sin(PI*fade(1.97,3.21))),
+    helmet.rotation.set(-.008-.208*zipIn*(1-pull)-.168*arc+.059*ride-.082*settle+.067*recoil+.049*brace,
+      side*(.07*Math.sin(phase*.52)*walk-.513*glance+.18*zipIn*(1-pull)+.49*Math.sin(PI*fade(1.97,3.21))+.257*check),
       side*(.018*Math.sin(phase)*walk-.083*arc),'YXZ')
     const glowY=.153+.447*pull
     local(zip.position,0,.148,-.181)

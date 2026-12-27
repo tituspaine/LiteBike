@@ -284,7 +284,7 @@ test('mode-specific URLs use allowlisted game values, and only those values',()=
   try {
     for (const mode of ['easy','multiplayer','fast','hyper','ranked']) {
       const g=new Game({name:'Private',mode,model:1,kit:2,color:3})
-      assert.deepEqual(Object.fromEntries(g.ws.url.searchParams),{mode,model:'1',kit:'2',color:'3'})
+      assert.deepEqual(Object.fromEntries(g.ws.url.searchParams),{mode,model:'1',kit:'2',color:'3',hold:'1'})
       g.close()
     }
   } finally { Object.assign(globalThis,real) }

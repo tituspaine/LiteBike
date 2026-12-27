@@ -274,7 +274,7 @@ function startGame(offline,options){
   if(game.ground){
     motor.hold(true)
     hudSpace=spaceHUD({motor,profile,award,save:account.save,exit:leave,choose:code=>game.groundInput(0,0,0,code)})
-    foot=footControls(game,profile,()=>f,()=>getArt()?.camera,()=>!!game&&!doc.hidden&&!doc.querySelector('dialog[open]'),(id,t)=>{
+    foot=footControls(game,profile,()=>f,()=>getArt()?.camera,()=>!!game&&game.status!=='reconnecting'&&!doc.hidden&&!doc.querySelector('dialog[open]'),(id,t)=>{
       hudSpace.preview(id,t)
       if(display.renderer&&art)art.kick=1
     })
@@ -709,7 +709,7 @@ function controls(){
   }
   guardGestures(doc,$('scene'),$('hud'),()=>!!game&&!doc.querySelector('dialog[open]'))
   riding=bindRiding($('scene'),$('fire'),{
-    enabled:()=>!!game&&!game.ground&&!!f?.me&&!f.me.dead&&!f.pregame&&!f.result&&!doc.querySelector('dialog[open]'),
+    enabled:()=>!!game&&game.status!=='reconnecting'&&!game.ground&&!!f?.me&&!f.me.dead&&!f.pregame&&!f.result&&!doc.querySelector('dialog[open]'),
     reverse:()=>!!profile.leftHand,
     analog:()=>profile.touchScheme!=='heading'&&!display.tactical,
     pick:(x,y)=>{
@@ -771,13 +771,22 @@ function paceDisplay(ms){
 let lastPaint=0
 function loop(ms){
   requestAnimationFrame(loop)
-  if(doc.hidden||(results.active||f?.pregame?.phase==='vote')&&ms-lastPaint<28)return
-  if(game?.party&&game.status==='unavailable'){leave();notify('Room closed. Ask the host for a new invite.');return}
-  if(game?.party&&game.status==='reconnecting'){
-    if($('rejoin').hidden){$('rejoin').hidden=false;foot?.clear();clearTouch();social.update({online:false,players:[]})}
+  // Keep static summaries and ballots below gameplay cadence. Avoid burning
+  // a 120 Hz phone's thermal headroom on frames above the 60 Hz budget.
+  if(doc.hidden||(results.active||f?.phase==='end'||f?.pregame?.phase==='vote')&&ms-lastPaint<28)return
+  if(game&&display.small&&display.quality==='Auto'&&ms-lastPaint<11)return
+  if(game?.status==='unavailable'&&(game.party||game.resume)){
+    const note=game.party?'Room closed. Ask the host for a new invite.':'Match unavailable. Start a new match to reconnect.'
+    leave();notify(note);return
+  }
+  if(game?.status==='reconnecting'){
+    if($('rejoin').hidden){
+      $('rejoin').hidden=false;foot?.clear();clearTouch();pace.reset();social.suspend()
+      music.voice(social.isAudible())
+    }
     return
   }
-  if(!$('rejoin').hidden)$('rejoin').hidden=true
+  if(!$('rejoin').hidden){$('rejoin').hidden=true;prevTime=ms;monitor=0}
   if(isGround(mode)){
     if(!game&&ms-lastPaint<33)return
     const dt=Math.min((ms-prevTime)*.001,.1),t=ms*.001
@@ -792,9 +801,11 @@ function loop(ms){
     f=game.frame(ms)
     if(game.status==='unavailable'){leave();notify('This match is unavailable. Try another room.');return}
     if(!f?.me)return
-    paceDisplay(ms)
+    if(f.phase!=='end')paceDisplay(ms)
+    else if(pace.start)pace.reset()
     f.cosmetics=style
     f.lowDetail=display.quality==='Low'||display.limit<1
+    if(telemetry&&pace.fps)f.performanceLabel=pace.fps+' FPS  ·  P95 '+pace.p95+' MS'+(f.online?'  ·  '+f.ping+' MS RTT':'')
     const perspective=hudSpace.play(f,t,a?.camera)
     book.play(f,t,social.isAudible())
     series.play(f,game)

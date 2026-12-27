@@ -369,23 +369,27 @@ export class Game {
       if (this.tuning) url.searchParams.set('tuning',this.tuning)
       if (this.party) {
         url.searchParams.set('party',this.party); url.searchParams.set('ticket',this.ticket)
-      } else if (this.room) url.searchParams.set('room',this.room)
-      this.ws=ws=new WebSocket(url)
+      } else {
+        url.searchParams.set('hold','1')
+        if(this.room)url.searchParams.set('room',this.room)
+      }
+      this.ws=ws=this.resume?new WebSocket(url,['bikerlite','resume.'+this.resume]):new WebSocket(url)
     } catch { this.retry(); return }
     let last=now(), pingAt=-Infinity, ready=false
     const disconnected = code => {
       if (ws!==this.ws) return
       this.ws=null
+      this.pendingIce?.finish([])
       clearInterval(this.heartbeat)
       try { ws.close() } catch {}
       if (this.closed) return
       if (code===4004) {
-        if(this.party){this.status='unavailable';return}
+        if(this.party||this.resume){this.status='unavailable';return}
         this.room=''
         if(!this.retries){this.practice('unavailable');return}
         this.retry();return
       }
-      if(this.party){this.retry();return}
+      if(this.party||this.resume){this.retry();return}
       if (code===4001) { this.practice('full'); this.timer=setTimeout(()=>this.connect(),18000); return }
       this.retry()
     }
@@ -399,6 +403,13 @@ export class Game {
     ws.onmessage=e=>{
       if (this.closed || this.ws!==ws) return
       last=now()
+      if(typeof e.data==='string' && e.data[0]==='J'){
+        try{
+          const {token,servers}=JSON.parse(e.data.slice(1))
+          if(token===this.pendingIce?.token&&Array.isArray(servers))this.pendingIce?.finish(servers)
+        }catch{}
+        return
+      }
       if (typeof e.data==='string' && e.data[0]==='S') {
         let message
         try { message=JSON.parse(e.data.slice(1)) } catch { return }
@@ -416,6 +427,8 @@ export class Game {
         const d=JSON.parse(e.data)
         if(d.type==='error')return
         if (!ready && !d.id) return
+        if(d.id)this.voiceRelay=!!d.voiceRelay
+        if(d.resume){this.resume=d.resume;delete d.resume}
         this.view.apply(d,last)
         if(d.room)this.room=d.room
         ready=true
@@ -428,8 +441,8 @@ export class Game {
   retry() {
     if (this.closed) return
     this.retries++
-    if(this.party){
-      if(this.retries>14){this.status='unavailable';return}
+    if(this.party||this.resume){
+      if(this.retries>(this.party?14:9)){this.status='unavailable';return}
       this.status='reconnecting'
       this.timer=setTimeout(()=>this.connect(),Math.min(3200,450*this.retries)+Math.random()*250)
       return
@@ -443,6 +456,16 @@ export class Game {
     if(this.ws?.readyState!==1||this.status!=='live')return false
     this.ws.send('Q'+index)
     return true
+  }
+  ice(to,token){
+    if(!this.voiceRelay||this.closed||this.status!=='live'||this.ws?.readyState!==1)return []
+    this.pendingIce?.finish([])
+    return new Promise(resolve=>{
+      const finish=list=>{clearTimeout(timer);this.pendingIce=null;resolve(list)}
+      const timer=setTimeout(()=>finish([]),2900)
+      this.pendingIce={token,finish}
+      try{this.ws.send('J'+JSON.stringify({to,token}))}catch{finish([])}
+    })
   }
   signal(targetId,payload) {
     if (this.closed || this.status!=='live' || this.ws?.readyState!==1 || this.ws.bufferedAmount>262144 ||
@@ -541,9 +564,10 @@ export class Game {
   }
   close() {
     this.closed=true
+    this.pendingIce?.finish([])
     clearInterval(this.heartbeat)
     clearTimeout(this.timer)
-    try { this.ws?.close(1000) } catch {}
+    try { this.ws?.close(1000,'Leave match') } catch {}
     this.local = this.ws = this.localP = null
   }
 }

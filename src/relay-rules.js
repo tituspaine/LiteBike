@@ -80,8 +80,16 @@ export class RelayRules {
   }
   spawn(w,p){
     Object.assign(p,{bike:true,park:null,path:[],aim:p.dir,transferAt:0,fadeAt:0,
-      boostAt:0,boostUntil:0,breach:0,role:'carrier'})
+      boostAt:0,boostUntil:0,breach:0,role:'carrier',startRide:0})
     addPoint(p)
+  }
+  exposedLane(w,team,x,z){
+    const yaw=bearing(-x,-z)
+    for(const q of w.riders.values()){
+      if(q.team===team||!q.hp||q.path.length<4)continue
+      if(across(q.path,x,z,dx(yaw),dz(yaw),24,.12)<Infinity)return true
+    }
+    return false
   }
   goal(w,p){
     const c=this.core,owner=w.riders.get(c.id)
@@ -120,7 +128,7 @@ export class RelayRules {
       return nearest(p,core.charged?p.team:enemy)
     }
     if(!carrier){
-      if(rank===0||dist(core,p)<6)return core
+      if(rank===0||dist(core,p)<(w.botLevel===0?2.5:6))return core
       const flank=p.team===1?1:-1
       return rank===1?{x:core.x+flank*4,z:core.z<0?-4:4}:{x:flank*12,z:p.z>=0?18:-18}
     }
@@ -139,9 +147,13 @@ export class RelayRules {
     if(p.stuck>6){p.avoid=2;p.stuck=0}
     p.mx=Math.min(1,Math.max(-1,err*2.7))
     p.mz=d<3||Math.abs(err)>.38?1:0
+    // Give new players a shot at the neutral core. Novices roll at
+    // braking speed briefly and save their boost for a carrier run.
+    if(!p.startRide)p.startRide=w.tick
+    if(w.botLevel===0&&w.tick-p.startRide<(p.skill==='novice'?24:12)){p.mz=1;return}
     if(p.avoid){
       p.mx=p.id%2?1:-1;p.mz=1;p.avoid--
-    }else if(d>11&&Math.abs(err)<.044&&p.role==='carrier')this.action(w,p,2)
+    }else if(d>11&&Math.abs(err)<.044&&p.role==='carrier'&&(w.botLevel!==0||this.core.id===p.id))this.action(w,p,2)
   }
   action(w,p,key){
     if(p.transferAt||!p.hp)return

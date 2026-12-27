@@ -1,7 +1,9 @@
 import * as T from 'three'
 import {terrain} from './terrain.js'
 import {routes} from './ground-routes.js'
+import {stationSkin} from './station-skin.js'
 const PI=Math.PI,V=T.Vector3
+const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 const decks=[
   [0xe96d22,0x45d9f3,0xa5b4bd,0x273646,'MERIDIAN'],
   [0x28b8cf,0xabf8ff,0xd1dbe4,0x324c65,'RELAY'],
@@ -139,14 +141,17 @@ export function sky(scene){
         }
         vec3 source=normalize(vec3(.7,.33,-.91));
         float s=length(r-source);
-        col+=vec3(1.,.77,.49)*(.05/(.035+s*s)+1.-smoothstep(.033,.037,s));
+        // Roll off the glare so the limb of a sunlit planet stays visible.
+        col+=vec3(1.,.77,.49)*(.028/(.035+s*s)+1.-smoothstep(.033,.037,s));
+        vec3 shoulder=max(col-.74,vec3(0.));
+        col=min(col,vec3(.74))+.26*shoulder/(.26+shoulder);
         if(studio>.5)col*=.64;
         gl_FragColor=vec4(col,1.);
       }`})
   const sphere=new T.Mesh(new T.SphereGeometry(6,24,12),m)
   sphere.frustumCulled=false;sphere.renderOrder=50
   scene.add(sphere)
-  return (map,t,dock,low=false)=>{uniforms.low.value=low;uniforms.mode.value=map;uniforms.clock.value=t;uniforms.studio.value=dock?1:0}
+  return (map,t,dock,low=false)=>{uniforms.low.value=low;uniforms.mode.value=map;uniforms.clock.value=reduced?0:t;uniforms.studio.value=dock?1:0}
 }
 // Ground shadows are baked once from the exact collision rectangles, not
 // redrawn with an extra depth pass every frame.
@@ -249,8 +254,8 @@ function asteroids(group,map){
     vertexShader:`
       varying vec3 rock;
       void main(){
-        vec4 at=instanceMatrix*vec4(position,1.);
-        vec3 n=normalize(mat3(instanceMatrix)*normal);
+        vec4 at=modelMatrix*instanceMatrix*vec4(position,1.);
+        vec3 n=normalize(mat3(modelMatrix*instanceMatrix)*normal);
         float light=dot(n,vec3(.62,.58,-.53));
         float rim=pow(max(0.,1.-abs(dot(n,normalize(cameraPosition-at.xyz)))),3.);
         rock=instanceColor*(.24+max(0.,light)*.71)+vec3(.075,.095,.14)*rim;
@@ -275,16 +280,17 @@ function asteroids(group,map){
     field.setColorAt(j,tint)
   }
   group.add(field)
-  return low=>{field.count=low?32:164}
+  return (low,t)=>{field.count=low?32:164;field.rotation.y=t*.0037}
 }
-function deck(plan,name,range,site){
+function deck(plan,name,range,site,grain,map){
   return new T.Mesh(new T.PlaneGeometry(64,64).rotateX(-PI/2),new T.ShaderMaterial({
-    uniforms:{stamp:{value:deckPaint(plan,name,range,site)},grain:{value:surface()}},
+    uniforms:{stamp:{value:deckPaint(plan,name,range,site)},grain:{value:grain},climate:{value:map}},
     vertexShader:`
       varying vec3 p;
       void main(){p=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
     fragmentShader:`
       uniform sampler2D stamp,grain;
+      uniform float climate;
       varying vec3 p;
       void main(){
         vec3 eye=normalize(cameraPosition-p);
@@ -301,26 +307,53 @@ function deck(plan,name,range,site){
         float track=smoothstep(.51,.88,.62*streak+.38*rough.z);
         float spec=pow(max(0.,dot(eye,normalize(vec3(-.7,.36,.91)))),27.);
         float edge=pow(1.-eye.y,4.);
-        c=c*(.75+.19*n+.15*grime-.11*seam-.22*track)+spec*vec3(.56,.43,.28)*(.31+.69*grime);
-        c+=vec3(.137,.184,.232)*track*edge;
-        c+=vec3(.057,.09,.12)*edge;
+        vec3 key=climate<.5?vec3(.94,.77,.58):climate<1.5?vec3(.62,.91,1.):vec3(1.,.48,.19);
+        vec3 tint=climate<.5?vec3(.69,.83,.96):climate<1.5?vec3(.66,1.,1.14):vec3(.99,.62,.49);
+        float occlusion=smoothstep(.23,.5,c.g);
+        vec3 pigment=c*(.44*tint+.43*key)*(.74+.22*n+.15*grime-.17*seam-.26*track);
+        vec3 reflection=mix(tint,key,smoothstep(-.2,.65,eye.z));
+        float gloss=smoothstep(.45,.75,rough.y*.43+.57*streak);
+        float wet=climate>1.5?.16:climate>.5?.46:.29;
+        c=pigment+reflection*edge*(.041+wet*gloss)*(.3+.7*occlusion);
+        c+=spec*key*(.41+.56*grime)*occlusion;
+        float x=abs(p.x),z=abs(p.z);
+        float light=climate<.5?abs(z-9.)+max(0.,x-16.):climate<1.5?abs(length(p.xz)-5.):abs(length(p.xz)-3.);
+        c+=mix(tint,key,.27)*(.056+.13*gloss)/(1.+light*light);
         gl_FragColor=vec4(c,1.);
       }`}))
 }
-function hullMaterial(){
-  const uniforms={grain:{value:surface()}}
+function hullMaterial(map,accent,glow,grain){
+  const uniforms={grain:{value:grain},skin:{value:stationSkin(map,accent,glow)},
+    climate:{value:map},low:{value:false},rig:{value:new T.Vector3()}}
   return new T.ShaderMaterial({uniforms,
     vertexShader:`
       varying vec3 p,n,base,local;
+      attribute float moduleID;
+      uniform vec3 rig;
+      varying vec3 face;
       void main(){
         vec4 at=instanceMatrix*vec4(position,1.);
         p=at.xyz;n=normalize(mat3(instanceMatrix)*normal);
         base=instanceColor;local=position;
+        // The overhead crane travels along its beam. Antennas and reactor
+        // rings rotate about the hub. No transform buffer is re-uploaded.
+        if(moduleID==5.)p.x+=sign(p.z)*rig.x;
+        if(moduleID==6.){
+          mat2 spin=mat2(rig.y,-rig.z,rig.z,rig.y);
+          p.xz=spin*p.xz;n.xz=spin*n.xz;
+        }
+        at.xyz=p;
+        float panel=abs(moduleID)>4.?-1.:abs(moduleID)-1.;
+        face=vec3((vec2(mod(panel,2.),floor(panel*.5))+.5+
+          vec2(position.x*sign(moduleID),-position.y)*.989)*.5,panel);
         gl_Position=projectionMatrix*viewMatrix*at;
       }`,
     fragmentShader:`
       varying vec3 p,n,base,local;
-      uniform sampler2D grain;
+      varying vec3 face;
+      uniform float climate;
+      uniform bool low;
+      uniform sampler2D grain,skin;
       void main(){
         vec3 view=cameraPosition-p;
         vec3 dir=normalize(view);
@@ -335,20 +368,27 @@ function hullMaterial(){
         vec2 panel=abs(mix(local.xy,vec2(local.z,local.y),abs(n.x)));
         panel.y=mix(panel.y,abs(local.z),abs(n.y));
         float wear=smoothstep(.47,.502,max(panel.x,panel.y));
-        float runoff=texture2D(grain,uv*vec2(.026,.002)).g;
+        float runoff=low?.32:texture2D(grain,uv*vec2(.026,.002)).g;
         float stain=smoothstep(.56,.93,runoff*.61+broad.b*.39);
         float trim=(1.-smoothstep(.48,.495,max(rim.x,rim.y)));
         float spec=pow(max(0.,dot(dir,reflect(-light,n))),22.);
         float edge=pow(1.-abs(dot(dir,n)),4.);
         float sun=max(0.,dot(n,light));
-        vec3 col=base*(vec3(.47,.56,.68)+vec3(1.07,.96,.78)*sun)*(.87+.085*trim+.113*dust+.104*scuff);
+        vec3 pigment=face.z>-.5?texture2D(skin,face.xy).rgb:base;
+        vec3 ambient=climate<.5?vec3(.49,.61,.76):climate<1.5?vec3(.49,.67,.85):vec3(.66,.54,.57);
+        vec3 key=climate<.5?vec3(.92,.78,.57):climate<1.5?vec3(.7,.87,1.):vec3(1.13,.66,.4);
+        vec3 col=pigment*(ambient+key*sun)*(.79+.1*trim+.093*dust+.141*scuff);
+        if(face.z>-.5)col+=pigment*smoothstep(.71,.93,pigment.b)*.26;
+        float rimlight=clamp(1.-abs(p.y-2.8)*.64,0.,1.);
+        col+=ambient*rimlight*rimlight*.037;
         col=mix(col,vec3(.38,.32,.29),stain*.28);
         col+=vec3(.052,.059,.072)*wear*flecks.g;
         col+=vec3(.12,.15,.21)*(edge+.23*scuff);
-        col+=vec3(.71,.55,.36)*spec;
+        col+=key*spec*.49;
         col*=.57+.43*smoothstep(0.,.77,p.y);
         if(base.r>1.||base.g>1.) col=base;
-        gl_FragColor=vec4(mix(col,vec3(.26,.39,.56),smoothstep(18.,129.,length(view))*.86),1.);
+        vec3 haze=mix(vec3(.23,.34,.49),ambient,.21);
+        gl_FragColor=vec4(mix(col,haze,smoothstep(10.,110.,length(view))*.83),1.);
       }`})
 }
 export function orbital(plan,map,range=false,elevated=false){
@@ -356,21 +396,51 @@ export function orbital(plan,map,range=false,elevated=false){
   const [accent,glow,alloy,steel,name]=decks[map]||decks[0]
   const black=0x111924,paper=0xebeeef,rnd=random(7+map)
   const M=new T.Matrix4(),dim=new V(),rgb=new T.Color()
-  const forms=[],tints=[]
-  function box(x,y,z,w,h,d,c,a=0,b=0){
+  const forms=[],tints=[],modules=[]
+  let joint=0
+  function box(x,y,z,w,h,d,c,a=0,b=0,id=0){
+    modules.push(id||joint)
     M.makeRotationY(a)
     if(b)M.multiply(new T.Matrix4().makeRotationZ(b))
     M.scale(dim.set(w,h,d)).setPosition(x,y,z)
     forms.push(M.clone())
-    if(c===glow)rgb.setRGB(.61,1.13,1.3)
+    if(c===glow)rgb.set(c).convertLinearToSRGB().multiplyScalar(1.26)
     else if(c===-1)rgb.setRGB(1.42,.5,.13)
     else rgb.set(c).convertLinearToSRGB()
     tints.push(rgb.clone())
   }
   const site=elevated?terrain(map):null
   const belt=asteroids(group,map)
-  group.add(deck(plan,range?'RANGE':name,range,site))
-  if(site)routes(group,site,plan,box,accent,glow)
+  const grain=surface()
+  group.add(deck(plan,range?'RANGE':name,range,site,grain,map))
+  if(site)routes(group,site,plan,box,accent,glow,grain,map)
+  const glazing=new T.ShaderMaterial({
+    transparent:true,depthWrite:false,
+    vertexShader:`
+      varying vec3 at,axis;
+      varying vec2 point;
+      void main(){
+        point=uv;
+        axis=normal;
+        at=(modelMatrix*vec4(position,1.)).xyz;
+        gl_Position=projectionMatrix*viewMatrix*vec4(at,1.);
+      }`,
+    fragmentShader:`
+      varying vec3 at,axis;
+      varying vec2 point;
+      void main(){
+        vec3 dir=normalize(at-cameraPosition);
+        vec3 refl=reflect(dir,axis);
+        float edge=pow(1.-abs(dot(dir,axis)),3.);
+        vec2 border=abs(point-.5);
+        float frost=smoothstep(.396,.5,max(border.x,border.y));
+        float band=abs(refl.y+.22*refl.x-.29);
+        float light=.014/(.014+band);
+        float glint=1.-smoothstep(.006,.016,abs(band-.079));
+        vec3 c=mix(vec3(.047,.56,.71),vec3(.76,.98,1.),min(1.,light+.31*glint+frost*.39));
+        gl_FragColor=vec4(c,.155+.29*edge+.31*frost+.25*light+.12*glint);
+      }`
+  })
   function sector(x,z,w,d,h,i,type){
     const panel=type==='panel',glass=type==='glass'
     const long=w>d
@@ -398,8 +468,8 @@ export function orbital(plan,map,range=false,elevated=false){
     for(const flip of low?[!long]:[false,true]){
       const a=flip?PI/2:0,l=flip?d:w,depth=flip?w:d
       for(const s of [-1,1]){
-        const plate=(u,y,v,W,H,D,c,b=0)=>box(
-          x+(flip?s*(depth/2+v):u),y,z+(flip?-u:s*(depth/2+v)),W,H,D,c,a,b)
+        const plate=(u,y,v,W,H,D,c,b=0,id=0)=>box(
+          x+(flip?s*(depth/2+v):u),y,z+(flip?-u:s*(depth/2+v)),W,H,D,c,a,b,id*s)
         if(low){
           for(const k of [-1,1])plate(k*(l/2-.08),h/2,.005,.15,h,.03,steel)
           for(const y of [.13,h-.135])plate(0,y,.01,l,.265,.06,black)
@@ -407,37 +477,30 @@ export function orbital(plan,map,range=false,elevated=false){
             plate(0,h-.27,.025,l,.054,.09,glow)
             for(let u=-l/2+.19;u<l/2;u+=.4)plate(u,h*.43,.02,.17,.035,.016,paper)
           }else{
-            for(let j=0;j<l*.86;j++)plate(j*1.1-l*.5+.42,h/2,.03,.1,h-.45,.11,steel)
-            plate(0,h*.48,.067,l,.23,.029,paper)
-            for(let j=0;j<9;j++)plate((j-4)*.31,h*.48,.084,.162,.177,.026,black,-.53)
+            const count=Math.max(1,Math.round(l/2.9)),width=(l-.27)/count
+            for(let j=0;j<count;j++){
+              const X=(j+.5-count*.5)*width
+              plate(X,h*.5,.029,width-.036,h-.48,.072,steel,0,4)
+              plate(X-width*.5,h*.5,.04,.062,h-.44,.11,black)
+            }
           }
           continue
         }
         const count=Math.max(1,Math.floor(l/2.6))
         for(let j=0;j<count;j++){
           const L=(l-.72)/count,u=(j+.5-count*.5)*L
-          plate(u,h*.54,.008,L-.035,h*.63,.036,steel)
-          plate(u,h*.54,.031,L-.159,h*.59,.041,base)
-          plate(u,h*.718,.063,L-.3,h*.14,.038,black)
-          for(let k=0;k<5;k++)plate(u,h*(.658+k*.029),.089,L-.37,h*.012,.023,steel)
-          for(const k of [-1,1]){
-            plate(u+k*(L*.5-.22),h*.44,.06,.068,h*.321,.068,steel)
-            plate(u+k*(L*.5-.22),h*.438,.098,.029,h*.139,.023,black)
-          }
-          plate(u,h*.29,.065,L*.53,.135,.052,steel)
-          plate(u-L*.105,h*.29,.098,L*.23,.055,.018,glow)
-          if(i%2===0){
-            plate(u,h*.536,.064,L*.6,.19,.046,i%3===2?paper:accent)
-            for(let k=0;k<3;k++)plate(u+.086*(k-1),h*.536,.091,.057,.191,.021,black,-.36)
-          }else{
-            for(const k of [-1,1])plate(u+k*L*.18,h*.47,.069,L*.364,.107,.048,steel,-k*.45)
-          }
+          // Plates face the lane on both sides. Mirror UVs with the wall
+          // normal so the text reads correctly from either approach.
+          const tile=(i+(flip?1:0)+j+map)%3
+          plate(u,h*.52,.024,L-.041,h*.68,.084,steel,0,1+tile)
+          plate(u,h*.868,.038,L-.032,.13,.108,black)
+          plate(u,h*.87,.094,L*.72,.043,.014,tile===0?-1:glow)
+          for(const k of [-1,1])plate(u+k*(L*.5-.051),h*.52,.032,.089,h*.71,.128,steel)
         }
       }
     }
     if(glass){
-      const pane=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshBasicMaterial({
-        color:0x4ad8f1,transparent:true,opacity:.32,depthWrite:false,toneMapped:false}))
+      const pane=new T.Mesh(new T.BoxGeometry(w,h,d),glazing)
       pane.position.set(x,h/2,z);group.add(pane);parts.push({i,pane})
     }
     if(low)moving.push({i,min,max:forms.length,hidden:false})
@@ -455,12 +518,20 @@ export function orbital(plan,map,range=false,elevated=false){
       for(const sign of [-1,1]){
         if(!site)box(sign*17,7.65,side*9,1.2,4.3,1.93,steel)
         box(sign*17,10,side*9,1.7,.38,2.34,-1)
+      }
+      joint=5
+      box(0,9.21,side*9,4.28,.61,1.53,steel)
+      for(const sign of [-1,1]){
         box(sign*1.59,8.15,side*9,.045,3.26,.045,alloy)
         box(sign*1.68,6,side*9,.18,1.82,2.96,accent)
+        box(sign*1.72,9.12,side*9,.8,.59,1.87,accent)
+        box(sign*1.72,9.08,side*9,.54,.16,1.98,-1)
       }
       box(0,6,side*9,4.5,1.64,2.72,black)
       box(0,6,side*9,4.49,1.27,2.8,alloy)
+      for(let j=-6;j<=6;j++)box(j*.224,6,side*9,.113,1.29,2.88,steel)
       box(0,5.14,side*9,3.7,.086,2.7,glow)
+      joint=0
     }
   }else if(map===1){
     // A cold blue microwave array at the center and two thermal sail banks.
@@ -476,12 +547,19 @@ export function orbital(plan,map,range=false,elevated=false){
         }
       }
     }
+    joint=6
     for(let i=0;i<18;i++){
       const a=i*PI/9
       const sn=Math.sin(a),cs=Math.cos(a)
       box(5*sn,7.7,5*cs,1.63,.26,.76,alloy,a)
       box(4.95*sn,7.47,4.95*cs,1.49,.154,.46,glow,a)
       box(3*sn,8.5,3*cs,.2,.33,3.8,steel,a)
+    }
+    joint=0
+    for(const s of [-1,1]){
+      box(s*2.37,8.56,0,1.77,.17,1.74,black)
+      box(s*2.37,8.62,0,1.63,.47,1.31,alloy)
+      for(let j=0;j<6;j++)box(s*2.37,8.1,j*.22-.56,1.15,.61,.087,steel)
     }
     box(0,7.15,0,2.2,3.1,2.2,steel)
     box(0,5.8,0,2.3,.62,2.3,glow)
@@ -493,14 +571,19 @@ export function orbital(plan,map,range=false,elevated=false){
       box(sign*4.5,8.84+lift,side*5.5,1.17,1.26,14.72,black,.686*side*sign)
       box(sign*4.5,8.16+lift,side*5.5,.35,.14,14.72,-1,.686*side*sign)
     }
+    joint=6
     for(let i=0;i<24;i++){
       const a=i*PI/12,cs=Math.cos(a),sn=Math.sin(a)
       box(4*sn,6.71,4*cs,.91,3.42,.95,i%3?steel:accent,a)
-      box(4*sn,5.26,4*cs,.93,.59,1.01,-1,a)
+      box(4*sn,5.26,4*cs,.93,.49,1.01,-1,a)
+      box(4*sn,5.24,4*cs,.083,.57,1.15,black,a)
+      box(4*sn,7.66,4*cs,.69,.65,1.11,alloy,a)
+      box(4*sn,6.57,4*cs,.148,1.12,1.19,-1,a)
       box(2.83*sn,6.1,2.83*cs,.64,3,.44,-1,a)
       box(2.83*sn,4.69,2.83*cs,.75,.53,.56,black,a)
     }
   }
+  joint=0
   // Shoulder-height retaining rails keep the central sightlines open.
   for(let i=0;i<4;i++){
     const a=i*PI/2,cs=Math.cos(a),sn=Math.sin(a)
@@ -546,7 +629,8 @@ export function orbital(plan,map,range=false,elevated=false){
       wall(x,h+1.68,z,.09,3.2,.09,steel)
     }
   }
-  const hull=new T.InstancedMesh(new T.BoxGeometry(),hullMaterial(),forms.length)
+  const hull=new T.InstancedMesh(new T.BoxGeometry(),hullMaterial(map,accent,glow,grain),forms.length)
+  hull.geometry.setAttribute('moduleID',new T.InstancedBufferAttribute(new Float32Array(modules),1))
   forms.forEach((m,i)=>{hull.setMatrixAt(i,m);hull.setColorAt(i,tints[i])})
   group.add(hull)
   const band=new T.Group();group.add(band)
@@ -559,7 +643,10 @@ export function orbital(plan,map,range=false,elevated=false){
   beacon.position.y=.61;band.add(beacon)
   const gone=new T.Matrix4().makeScale(0,0,0)
   return {group,update(f,t){
-    belt(f.lowDetail)
+    const clock=reduced?0:t
+    belt(f.lowDetail,clock)
+    hull.material.uniforms.rig.value.set(2.66*Math.sin(clock*.23),Math.cos(clock*.26),Math.sin(clock*.26))
+    hull.material.uniforms.low.value=!!f.lowDetail
     hull.count=f.lowDetail?reducedCount:forms.length
     for(const {i,pane} of parts)pane.visible=!f.broken?.includes(i)
     for(const p of moving){
@@ -567,6 +654,7 @@ export function orbital(plan,map,range=false,elevated=false){
       if(hide===p.hidden)continue
       p.hidden=hide
       for(let i=p.min;i<p.max;i++)hull.setMatrixAt(i,hide?gone:forms[i])
+      hull.instanceMatrix.addUpdateRange(16*p.min,16*(p.max-p.min))
       hull.instanceMatrix.needsUpdate=true
     }
     band.visible=!!f.zone

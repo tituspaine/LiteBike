@@ -59,7 +59,7 @@ function build(detail,config=0,suited=true,track=false) {
   const batch={
     p:new Stream(Float32Array,3*capacity),
     n:new Stream(Float32Array,3*capacity),
-    c:new Stream(Float32Array,4*capacity),
+    c:new Stream(Uint8Array,4*capacity),
     indices:new Stream(Uint16Array,4*capacity)
   };
   let side=1,axle=0;
@@ -79,7 +79,10 @@ function build(detail,config=0,suited=true,track=false) {
   }
   function paintVertices(name,count){
     const {color:col,kind}=finishes[name],tag=kind+16*axle;
-    for(let i=0;i<count;i++)batch.c.push(col.r,col.g,col.b,tag);
+    // 8-bit sRGB plus an exact integer rig/finish tag. Decode in the
+    // vertex shader. Keeping the dark albedos intact matters on the tires.
+    const c=col.getHex(),r=c>>16,g=(c>>8)&255,b=c&255
+    for(let i=0;i<count;i++)batch.c.push(r,g,b,tag);
   }
   const normal=new T.Vector3(), edge=new T.Vector3();
   function triangles(name,vs) {
@@ -995,7 +998,9 @@ function build(detail,config=0,suited=true,track=false) {
   }
   const g=new T.BufferGeometry()
   g.setAttribute('position',batch.p.attribute(3))
-  g.setAttribute('normal',batch.n.attribute(3))
+  const normals=new Int16Array(batch.n.length)
+  for(let i=0;i<normals.length;i++)normals[i]=Math.round(Math.max(-1,Math.min(1,batch.n.data[i]))*32767)
+  g.setAttribute('normal',new T.BufferAttribute(normals,3,true))
   g.setAttribute('surface',batch.c.attribute(4))
   if(batch.p.length/3>65535)throw new Error('Bike geometry exceeds Uint16 indices')
   g.setIndex(batch.indices.attribute(1))
@@ -1078,7 +1083,7 @@ function lights(uniforms){
 const paintVertex=/*glsl*/`
   attribute vec4 surface;
   uniform vec3 paint,sine,cosine;
-  uniform float lean,boost,suspension;
+  uniform float lean,boost,suspension,transfer,breath;
   varying vec3 albedo,local,N,V;
   varying float kind,tail;
   void main(){
@@ -1091,12 +1096,18 @@ const paintVertex=/*glsl*/`
       float upper=smoothstep(1.24,1.63,p.y);
       float head=step(1.47,p.y)*step(p.z,-.11);
       p.x-=lean*(.204*upper+.067*head);
-      p.y-=boost*.057*upper+.045*abs(lean)*upper;
-      p.z-=.093*boost*upper;
+      p.y-=(boost*.057+.045*abs(lean)-breath*.012)*upper;
+      p.z-=(.093*boost+breath*.009)*upper;
+      // The rider looks into the bend. Turn the helmet about its own
+      // vertical axis so the chin stays close to the tank.
+      float glance=lean*head*.42;
+      mat2 look=mat2(1.,-glance,glance,1.)*inversesqrt(1.+glance*glance);
+      p.xz=look*(p.xz-vec2(-lean*.27,-.35))+vec2(-lean*.27,-.35);
+      n.xz=look*n.xz;
       float pitch=.57*lean*head;
       p.x+=pitch*(p.y-1.61);
       n.xy=mat2(1.,-pitch,pitch,1.)*n.xy;
-      p.y+=suspension;
+      p.y+=suspension-transfer*p.z;
     }else if(group>0.){
       vec2 center=group==1.?vec2(.607,-1.38):group==2.?vec2(.662,1.34):vec2(.739,-.467);
       int rotor=int(group)-1;
@@ -1105,14 +1116,15 @@ const paintVertex=/*glsl*/`
       p.yz=spin*(p.yz-center)+center;
       n.yz=spin*n.yz;
     }else{
-      p.y+=suspension*smoothstep(.28,1.,position.y);
+      p.y+=(suspension-transfer*p.z)*smoothstep(.28,1.,position.y);
     }
     vec2 d=vec2(p.x,p.y-1.414);
     tail=step(1.2,p.z)*max(0.,1.-dot(d,d)*9.);
     vec4 view=modelViewMatrix*vec4(p,1.);
     N=normalMatrix*n;
     V=-view.xyz;
-    albedo=kind==1.||kind==2.?paint:surface.rgb;
+    vec3 s=surface.rgb*(1./255.);
+    albedo=kind==1.||kind==2.?paint:max(s*.0774,s*(s*(s*.305306+.682171)+.012523));
     gl_Position=projectionMatrix*view;
   }`
 
@@ -1125,7 +1137,8 @@ const paintFragment=/*glsl*/`
   uniform float boost,banks,finish;
   uniform vec3 trim;
   uniform vec3 paint;
-  uniform sampler2D cards;
+  uniform sampler2D cards,skyMap;
+  uniform float outdoors;
   float sq(float v){return v*v;}
   void main(){
     float type=floor(kind+.5);
@@ -1164,6 +1177,15 @@ const paintFragment=/*glsl*/`
         if(banks>.5){
           vec2 uv=vec2(atan(world.z,world.x)*.15915494+.5,asin(clamp(world.y,-1.,1.))*.31830989+.5);
           sky=textureLod(cards,uv,rough*7.6).rgb;
+          // The same baked skyline that surrounds the track appears on
+          // curved visors, fairings and polished hubs as the bike banks.
+          if(outdoors>.5&&!tire&&!fabric){
+            vec2 st=vec2(uv.x-.0852,clamp(world.y*1.91+.03,.002,.995));
+            vec3 horizon=textureLod(skyMap,st,rough*6.1).rgb;
+            horizon*=horizon;
+            float above=smoothstep(-.08,.04,world.y);
+            sky=sky*(glass?.47:.66)+horizon*above*(glass?2.4:1.09);
+          }
         }
         if(tire&&local.y<1.323&&abs(local.z)>.69){
           // Chevron siping follows the spinning contact patch. Fade below
@@ -1171,9 +1193,18 @@ const paintFragment=/*glsl*/`
           vec2 wheel=local.yz-(local.z>0.?vec2(.662,1.34):vec2(.607,-1.38));
           float phase=atan(wheel.y,wheel.x)*5.72958+abs(local.x)*3.24;
           float mask=1.-smoothstep(.12,.46,fwidth(phase));
-          float groove=1.-smoothstep(.06,.135,abs(fract(phase)-.5));
+          float phaseDist=abs(fract(phase)-.5);
+          float groove=1.-smoothstep(.06,.135,phaseDist);
           al*=1.-groove*.84*mask;
           sky*=1.-groove*.86*mask;
+          // Rolled shoulders and a narrow specular bevel along each sipe.
+          float crown=abs(local.x)/(local.z>0.?.305:.233);
+          float lip=1.-smoothstep(.014,.051,abs(phaseDist-.136));
+          float channel=1.-smoothstep(.024,.046,abs(crown-.69));
+          float fleck=fract(phase*.45+crown*5.);
+          sky+=vec3(.25,.31,.46)*(lip*.45+.65*smoothstep(.53,.91,crown))*mask;
+          sky*=1.-channel*.78;
+          al*=1.+(.4*fleck-.1)*mask;
         }
         if(carbon||fabric){
           vec2 uv=vec2(local.z+local.y*.38,local.y+local.x*.83)*(fabric?184.:103.);
@@ -1198,8 +1229,15 @@ const paintFragment=/*glsl*/`
       float gloss=1.-rough;
       lit=al*light*(1.-metalness*.63)+sky*(fresnel*gloss+coat*gloss);
       lit+=sq(sq(rim))*vec3(.11,.145,.24)+edge*edge*vec3(.11,.046,.025);
-      if(visor)lit+=mix(vec3(.06,.023,.16),vec3(.02,.24,.38),sq(rim));
-      if(paintwork)lit+=al*.135;
+      if(visor){
+        lit+=mix(vec3(.017,.025,.08),vec3(.02,.31,.52),sq(rim));
+        lit+=vec3(.73,.87,1.)*smoothstep(.88,1.,strip);
+      }
+      if(paintwork){
+        // Two-layer clearcoat. View-dependent pearl shift on the chamfers.
+        lit+=al*.167+mix(al.brg,vec3(.64,.83,1.),.73)*sq(rim)*.27;
+        lit+=vec3(.81,.91,1.)*sq(sq(strip))*.57;
+      }
       if(tire)lit*=vec3(.38,.425,.52);
       lit*=ao;
       // Keep a distinct emitter reflection on the tail and top of tire.
@@ -1215,7 +1253,8 @@ export function makeBike(color='#c2ff36',detail=true,suited=true){
   const bike=new T.Group(),api=bike.userData
   const paint=new T.Color(color),angle=new T.Vector3(),sine=new T.Vector3(),cosine=new T.Vector3(1,1,1)
   const uniforms={paint:{value:paint},sine:{value:sine},cosine:{value:cosine},lean:{value:0},
-    boost:{value:0},finish:{value:0},trim:{value:new T.Color(0xffffff)},suspension:{value:0},cards:{value:null},banks:{value:0}}
+    boost:{value:0},finish:{value:0},trim:{value:new T.Color(0xffffff)},suspension:{value:0},cards:{value:null},banks:{value:0},
+    breath:{value:0},transfer:{value:0},skyMap:{value:null},outdoors:{value:0}}
   const mat=new T.ShaderMaterial({
     uniforms,side:T.DoubleSide,vertexShader:paintVertex,fragmentShader:paintFragment,
     defines:detail?{}:{DISTANT_RIDER:1}
@@ -1289,7 +1328,15 @@ export function makeBike(color='#c2ff36',detail=true,suited=true){
   api.race=(active=false)=>{
     if(active===racing)return
     racing=active;ensure()
+    uniforms.breath.value=uniforms.transfer.value=0
     if(!active){uniforms.lean.value=uniforms.boost.value=uniforms.suspension.value=0}
+  }
+  api.sky=texture=>{uniforms.skyMap.value=texture;uniforms.outdoors.value=texture?1:0}
+  api.breathe=value=>{uniforms.breath.value=value}
+  let fork=0
+  api.motion=(road,shock,recoil,reduced)=>{
+    fork=reduced?0:road
+    uniforms.transfer.value=reduced?0:shock-recoil*.17
   }
   function sync(){
     sine.set(Math.sin(angle.x),Math.sin(angle.y),Math.sin(angle.z))
@@ -1305,7 +1352,7 @@ export function makeBike(color='#c2ff36',detail=true,suited=true){
     sync()
     uniforms.lean.value=lean
     uniforms.boost.value=boost
-    uniforms.suspension.value=speed?.004*Math.sin(time*40)+.006*Math.sin(time*14)-.021*Math.abs(lean):0
+    uniforms.suspension.value=speed?fork+.003*Math.sin(time*40)+.004*Math.sin(time*14)-.021*Math.abs(lean):0
   }
   api.configure();api.tint(color)
   return bike
