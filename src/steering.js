@@ -44,7 +44,7 @@ export function bindSteering(surface,{enabled,swipeAnywhere,act,closePings,width
 // Each thumb owns its pointer until release, including a drag across the
 // midline. Start on a printed pad or place a floating stick anywhere else.
 export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,input,aimAt,stick,
-  pads=()=>null,pick=()=>null,analog=()=>false,sensitivity=()=>1,width=()=>innerWidth,clock=()=>performance.now(),timers=globalThis}){
+  reverse=()=>false,pads=()=>null,pick=()=>null,analog=()=>false,sensitivity=()=>1,width=()=>innerWidth,clock=()=>performance.now(),timers=globalThis}){
   const gestures={}
   const clearGestures=bindSteering(gestures,{enabled:()=>true,swipeAnywhere:()=>true,act,closePings:()=>false,width})
   const held=new Set()
@@ -119,7 +119,7 @@ export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,in
   function down(e,button=false){
     if(e.button>0||!enabled()||closePings())return
     const x=e.clientX,y=e.clientY,mouse=e.pointerType==='mouse'&&!button
-    const isLeft=!button&&!mouse&&x<width()*.5
+    const isLeft=!button&&!mouse&&((x<width()*.5)!==!!reverse())
     const pad=isLeft&&pads(true)
     const inDrive=pad&&Math.hypot(x-pad.x,y-pad.y)<=pad.r+6
     const target=button||inDrive?null:pick(x,y)

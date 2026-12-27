@@ -262,6 +262,8 @@ export class Display{
   }
   resize(){
     const w=this.w=innerWidth,h=this.h=innerHeight
+    this.renderer.userData??={}
+    this.renderer.userData.compact=this.quality==='Low'||this.limit<1
     this.camera.aspect=w/h
     // The turntable gets its own pixel budget. Entering a race immediately
     // restores the adaptive limit, including the last automatic reduction.

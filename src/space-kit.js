@@ -1,8 +1,8 @@
 import {guns,equipped} from './ground.js'
 export const sites=['Meridian Dock','Frost Relay','Solar Forge']
-export const battleModes=['outpost','strike','solo','snipers']
-export const playlists=['Hardpoint 3v3','Team clash','Free-for-all','Snipers only']
-export const rules=['Hold the rotating beacon. First to 75 points.','3v3 • First team to 35 eliminations.','Six players. First to 20 eliminations.','3v3 • Atlas rifles only. First to 25.']
+export const battleModes=['outpost','strike','solo','snipers','relay']
+export const playlists=['Hardpoint 3v3','Team clash','Free-for-all','Snipers only','Relay']
+export const rules=['Hold the rotating beacon. First to 75 points.','3v3 • First team to 35 eliminations.','Six players. First to 20 eliminations.','3v3 • Atlas rifles only. First to 25.','Steal the core. Dock, charge it inside their station and ride home.']
 export const loadouts=['Assault rifle','Submachine gun','Shotgun','Rail sniper','Sidearm']
 const benefits=['Control medium lanes with rapid bursts.','Strafe through tight rooms at a high fire rate.','Clear a doorway with a close spread.','Punch through windows and light panels.']
 export function armory(profile,save,mode,change,preview){

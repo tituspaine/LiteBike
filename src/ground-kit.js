@@ -3,8 +3,9 @@
 import * as T from 'three'
 const PI=Math.PI
 const rubber=0x14171e,steel=0x707881,grip=0x222b34,matte=0x37404b,edge=0x9aa8b4,black=0x080b0e
-function finish(){
+export function finish(){
   return new T.ShaderMaterial({
+    uniforms:{engraved:{value:false},finishColor:{value:new T.Color()}},
     vertexShader:`
       attribute vec4 coat;
       varying vec4 paint;
@@ -19,6 +20,8 @@ function finish(){
     fragmentShader:`
       varying vec4 paint;
       varying vec3 p,N,V;
+      uniform bool engraved;
+      uniform vec3 finishColor;
       float line(float x,float k){return k*k/(x*x+k*k);}
       void main(){
         vec3 n=normalize(N),v=normalize(V),r=reflect(-v,n);
@@ -33,6 +36,18 @@ function finish(){
         vec3 spec=vec3(.26,.34,.41)*line(r.y-.71,.16)+vec3(.26,.18,.1)*line(r.x+.44,.092);
         col+=spec*(.26+.86*paint.b)+vec3(.13,.16,.2)*f;
         col+=vec3(.05,.067,.086)*line(r.y+.017,.032);
+        if(engraved&&p.y>-.042&&p.y<.066&&abs(p.x)<.053){
+          // Gold filigree set into the brushed receiver. Keep the sight clear.
+          vec2 uv=vec2(p.z+.32*p.x, p.y+.4*p.x);
+          float diamond=abs(fract(uv.x*26.)-.5)+abs(fract(uv.y*41.)-.5);
+          float detail=1.-smoothstep(.19,.54,max(fwidth(uv.x)*26.,fwidth(uv.y)*41.));
+          float border=(1.-smoothstep(.023,.073,abs(diamond-.37)))*detail;
+          float stripe=step(.53,fract(uv.x*9.5));
+          vec3 bronze=vec3(.91,.535,.124);
+          vec3 alloy=bronze*(env*1.28+.41)*(.86+.27*stripe);
+          col=mix(col,alloy,.14+border*.64);
+          if(paint.a>.5)c=mix(finishColor,vec3(1.),.28);
+        }
         if(paint.a>.5)col=c;
         gl_FragColor=vec4(col,1.);
       }`})
@@ -139,13 +154,13 @@ function weapon(id,material){
     for(let i=0;i<4;i++)block(0,.181+i*.008,-.152,.051,.004,.065,rubber)
   }else if(!pistol){
     // Open reflex gate with illuminated rails.
-    block(0,.067,-.048,.083,.022,.067,rubber)
+    block(0,.067,-.048,.092,.022,.067,rubber)
     for(const s of [-1,1]){
-      block(.037*s,.101,-.048,.013,.063,.033,grip)
-      block(.038*s,.093,-.029,.006,.013,.007,led)
-      block(.03*s,.139,-.048,.013,.028,.033,grip,0,s*.68)
+      block(.042*s,.101,-.048,.011,.063,.033,grip)
+      block(.042*s,.111,-.029,.006,.009,.007,led)
+      block(.035*s,.139,-.048,.011,.028,.033,grip,0,s*.68)
     }
-    block(0,.149,-.048,.056,.011,.033,grip)
+    block(0,.149,-.048,.066,.011,.033,grip)
     block(0,.071,-.046,.047,.011,.087,matte)
     block(0,.071,-.001,.026,.005,.004,led)
     block(0,.068,-rail,.018,.037,.021,black)

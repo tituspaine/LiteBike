@@ -1,6 +1,17 @@
-# Where Biker Lite should go next
+# Biker Lite playtest checklist
 
-These are proposals for playtesting. The [play guide](README.md) describes the current game.
+The [play guide](README.md) covers the current release. Relay is available in private rooms and practice. Public quick play still uses separate compatible playlists for Ride and Space War. Permanent accounts, paid entitlements and verified public ladders remain outside this local-profile release.
+
+## Release checks
+
+Automated tests cover all 16 ramp approaches, upper and lower firing lanes, human and bot movement, blind shots through smoke, destructible cover, ten-second kit changes, reconnects, clan series, bot difficulty and silent replay data. The remaining checks require physical phones and volunteers. Local browser runs and simulated microphones cannot establish mobile frame rates or cross-carrier call reliability.
+
+- In **Career → Reports**, opt in before starting. On the same iPhone, play three games in Safari and three after installing to the Home Screen. Repeat a busy game in Low Power Mode. Record the map, side, frame gaps, input estimate and thermal conditions. For actual end-to-end latency use an external high-frame-rate recording of the tap and first changed pixel.
+- With six volunteers, compare the first purposeful hit, early deaths, first successful route to the objective, end-of-match comprehension and voluntary rematches. Compare both spawn sides and beginner versus advanced bot mixes.
+- During a voice call, toggle mute, background the browser briefly and change networks. Verify microphone release, the call state, room recovery and the ability to start a new call. Include two different carrier networks.
+- Keep Relay out of public quick play until new players can explain the winning delivery and the group wants to play again.
+
+## Original design rationale
 
 ## Give both halves of the game one signature play
 

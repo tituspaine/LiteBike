@@ -776,7 +776,7 @@ export function makeWorld(scene,renderer) {
     }
     lastTransform.copy(camera.matrixWorld);lastProjection.copy(camera.projectionMatrix)
     lastColor=color;lastStage=u.stage.value
-    const side=low?256:mobile?400:renderer.domElement.width<850?576:832
+    const side=low||renderer.userData?.compact?256:mobile?400:renderer.domElement.width<850?576:832
     const w=Math.ceil(Math.min(side,side*camera.aspect)), h=Math.ceil(Math.min(side,side/camera.aspect))
     if(!rt){
       rt=new T.WebGLRenderTarget(w,h,{generateMipmaps:!mobile,minFilter:mobile?T.LinearFilter:T.LinearMipmapLinearFilter})

@@ -1,0 +1,22 @@
+/* Keep actions outside the replay and the winners' stands. */
+#matchActions{position:absolute;left:var(--left);right:calc(var(--right) + clamp(100px,16vw,150px));bottom:var(--bottom);z-index:4;display:flex;gap:clamp(3px,.8vw,10px);align-items:center;font:700 clamp(11px,1.5vw,15px)/1 var(--ui)}
+#matchActions button,#hud.matchDone #exitResults,#hud.matchDone #opExit{min-width:0;display:flex;align-items:center;justify-content:center;height:clamp(36px,6.5dvh,51px);padding:0 clamp(5px,1.5vw,22px);font:inherit;background:#17182de6;letter-spacing:.01em;color:white;border:1px solid #ffffff56;border-radius:6px;white-space:normal}
+#matchActions #matchReady{background:var(--home-ink,var(--lime));color:#101119;border-color:transparent}
+#matchActions button:active,#matchActions button[aria-pressed=true],#matchActions #matchReady:disabled{color:var(--home-ink,var(--lime));border-color:currentColor;background:#131719dd;opacity:1}
+#hud.matchDone #finishFoot{justify-content:flex-end}
+#hud.matchDone #finishFoot :is(#summaryLine,#upNext){display:none}
+#hud.matchDone #exitResults,#hud.matchDone #opExit{width:clamp(96px,15vw,145px);font:700 clamp(11px,1.5vw,15px) var(--ui);padding-inline:4px}
+#hud.matchDone #opExit{position:absolute;bottom:var(--bottom);right:var(--right)}
+#matchContinue{line-height:1.35;font-size:.9em;white-space:pre-line;color:#d7dcee;letter-spacing:.07em}
+#matchContinue:not(:empty){margin-top:.45em}
+#hud.matchDone #opCaption{max-width:66vw;text-align:center;line-height:1.3}
+@media(max-width:740px){
+ #matchActions{font-size:11px;gap:4px}
+ #matchActions button{padding:0 7px}
+ #matchContinue{font-size:9px;letter-spacing:.035em}
+}
+@media(max-height:360px){
+ #matchContinue{line-height:1.16}
+ #hud.matchDone #opPhase{gap:1.1dvh;padding-bottom:28px}
+ #hud.matchDone #opRanks{line-height:1.4}
+}

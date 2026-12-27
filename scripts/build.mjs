@@ -13,7 +13,7 @@ function add(path,type,bytes){
 }
 const js=await build({entryPoints:['src/main.js'],write:false,bundle:true,minify:true,format:'iife',target:'es2021',legalComments:'inline'})
 add('/game.js','text/javascript; charset=utf-8',js.outputFiles[0].contents)
-const ui=Buffer.concat(['ui','landscape','staging','play','hud','voice','results','battle','showroom','velocity','cinema','home','space'].map(name=>read('public/'+name+'.css')))
+const ui=Buffer.concat(['ui','landscape','staging','play','hud','voice','results','battle','showroom','velocity','cinema','home','space','relay','series'].map(name=>read('public/'+name+'.css')))
 const html=read('public/index.html').toString()
 const release=createHash('sha256').update(js.outputFiles[0].contents).update(ui).update(html).digest('hex').slice(0,8)
 console.log('Client build',release)

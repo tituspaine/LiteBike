@@ -1,4 +1,5 @@
 import {isGround} from './ground.js'
+import {balanceSkills,bandHint} from './sparring.js'
 import {dx,dz,wrap,turnRate,bearing,coord,bridge,seekDelta} from './heading.js'
 import { Combat,choice,gun } from './combat.js'
 import {MAPS,beginMatch,stepPregame,castVote,removeVoter,matchPacket} from './prematch.js'
@@ -13,7 +14,7 @@ export const SOLO_TARGET = 5, TEAM_TARGET = 8
 export const MIN_RIDERS = CAPACITY, TURN_DELAY = 3
 // One board cell per tick keeps collision rules identical at every pace.
 // Trails last until their owner crashes, crosses them, leaves or the heat ends.
-export const TEAM_MODES=['hardpoint','ctf','frontline','war','outpost','strike','snipers']
+export const TEAM_MODES=['hardpoint','ctf','frontline','war','outpost','strike','snipers','relay']
 const teamPace={hz:HZ,shield:SHIELD,boost:BOOST_TIME,recharge:RECHARGE,turnMs:105,botStep:4}
 export const MODES = {
   hardpoint:teamPace,ctf:teamPace,frontline:teamPace,war:teamPace,
@@ -53,13 +54,13 @@ export function byScore(a,b) { return b.kos - a.kos || a.deaths - b.deaths || a.
 // A frame is an ordered journal over WebSocket. Each changed straightaway is
 // encoded once for the room, regardless of connected client count. An absolute
 // anchor and authoritative simulation tick suffice between turns or crashes.
-const identity = p => [p.id,p.name,p.color,+p.bot,p.model,p.kit,p.team,p.weapon,p.tuning]
+const identity = p => [p.id,p.name,p.color,+p.bot,p.model,p.kit,p.team,p.weapon,p.tuning,...(p.skill?[p.skill]:[])]
 function byMerit(a,b) {
   return b.matchKos-a.matchKos || a.matchDeaths-b.matchDeaths || b.roundWins-a.roundWins || a.id-b.id
 }
 function standing(p) {
   const {id,name,color,model,kit,team,kos,deaths,streak,matchKos,matchDeaths,roundWins}=p
-  return {id,name,color,model,kit,team,kos,deaths,streak,matchKos,matchDeaths,roundWins,points:matchKos}
+  return {id,name,color,model,kit,team,kos,deaths,streak,matchKos,matchDeaths,roundWins,points:matchKos,...(p.skill?{skill:p.skill}:{})}
 }
 function motion(p) {
   const m=[p.id,coord(p.x),coord(p.z),p.dir,p.t0,coord(p.x0),coord(p.z0),p.shieldEnd,p.boostEnd,p.ready,p.kos,p.deaths,p.streak,p.ack]
@@ -75,6 +76,7 @@ export class World {
   constructor(mode,options={}) {
     this.capacity=[2,4,6].includes(options.capacity)?options.capacity:CAPACITY
     this.private=options.private===true
+    this.botRank=options.botRank
     this.withPregame=options.pregame===true
     this.fixedMap=Number.isInteger(options.map)&&MAPS[options.map]?options.map:null
     this.map=this.pregame=null
@@ -114,6 +116,10 @@ export class World {
     this.setupObjective()
   }
   vote(p,id) {return castVote(this,p,id)}
+  updateSeat(p){
+    this.changes.add.push(identity(p))
+    this.dirty.add(p)
+  }
   index(x,z) { return (Math.round(z)+this.size)*this.width+Math.round(x)+this.size }
   alive(p) { return p.lives>0 && !p.respawnTick }
   // A rider owns at most one entry per occupied board cell. Reclaiming an
@@ -154,9 +160,9 @@ export class World {
     this.changes.add.push(identity(p))
     return p
   }
-  addHuman(name,color,model=0,kit=0,side=0,weapon=0,tuning=0) {
+  addHuman(name,color,model=0,kit=0,side=0,weapon=0,tuning=0,band=0) {
     if (this.humans >= this.capacity) return null
-    const bots=[...this.riders.values()].filter(p=>p.bot)
+    const bots=[...this.riders.values()].filter(p=>p.bot&&!p.reserved)
     const preferred=bots.find(p=>p.color===cleanColor(color))
     if (this.objective) {
       let balance=0
@@ -175,6 +181,7 @@ export class World {
       this.leave(replaced)
     }
     const p = this.join(name,color,false,model,kit,side,weapon,tuning)
+    p.botBand=bandHint(band)
     if (this.ranked && this.humans===1) this.duelEnd=this.tick+30*this.hz
     this.populate()
     return p
@@ -190,6 +197,7 @@ export class World {
       if (!taken.has(NAMES[i])) this.join(NAMES[i], (i*5+2)%6, true, i%4, (i+Math.floor(i/4))%4)
     if (this.ranked && this.humans) this.match()
     if (this.objective) this.balanceBots()
+    balanceSkills(this)
   }
   setupObjective() {
     this.objective=null
@@ -220,7 +228,7 @@ export class World {
     let balance=0
     for (const p of this.riders.values()) {
       balance+=p.team===1 ? 1 : -1
-      if (p.bot) bots[p.team-1].push(p)
+      if (p.bot&&!p.reserved) bots[p.team-1].push(p)
     }
     while (Math.abs(balance)>1) {
       const p=bots[balance>0 ? 0 : 1].pop()
@@ -429,11 +437,12 @@ export class World {
     // React on a human-scale cadence, not to every simulation tick. Slight
     // differences in timing and preferred cutting distances prevent convoys.
     const easy=this.mode==='easy', hz=this.hz
-    const think=easy ? .35 : hz>32 ? .14 : .185
+    const novice=p.skill==='novice',regular=p.skill==='regular'
+    const think=(easy ? .35 : hz>32 ? .14 : .185)*(novice?1.65:regular?1.22:1)
     p.nextThink=this.tick+Math.max(3,Math.round(hz*think*(.8+Math.random()*.55)))
     const speed=this.tick<p.boostEnd ? 2 : 1
     const gap=this.ray(p.x,p.z,p.dir,72,p.id)
-    const brake=Math.ceil(hz*think*1.45)*speed
+    const brake=Math.ceil(hz*think*(novice?1.09:regular?1.28:1.45))*speed
     const left=this.ray(p.x,p.z,(p.dir+3)%4,60,p.id)
     const right=this.ray(p.x,p.z,(p.dir+1)%4,60,p.id)
     const safe=Math.max(6,brake)
@@ -462,12 +471,12 @@ export class World {
       const distance=Math.hypot(ox,oz)
       const aim=bearing(ox,oz)
       const linedUp=fwd>0 && side<1.1
-      if (this.tick>=p.fireReady && distance<=g.range &&
-          Math.random()<(easy ? .01 : linedUp ? .075 : .015) &&
+      if (this.tick>=p.fireReady && distance<=g.range*(novice?.6:regular?.85:1) &&
+          Math.random()<(easy ? .01 : linedUp ? .075 : .015)*(novice?.38:regular?.7:1) &&
           this.ray(p.x,p.z,aim,Math.floor(distance),p.id)>=distance-2) {
-        this.command(p,[6,wrap(aim+(Math.random()-.5)*(easy ? .18 : .075))])
+        this.command(p,[6,wrap(aim+(Math.random()-.5)*(novice?.3:easy||regular?.18:.075))])
       }
-      if (this.tick>=p.blockReady && fwd<-12 && fwd>-55 && side<8 && Math.random()<(easy ? .06 : .22)) {
+      if (!novice && this.tick>=p.blockReady && fwd<-12 && fwd>-55 && side<8 && Math.random()<(easy||regular ? .06 : .22)) {
         this.command(p,4)
         return
       }
@@ -485,7 +494,7 @@ export class World {
       p.hunt=target.id
       x=target.x-p.x;z=target.z-p.z
       const reach=Math.abs(x)+Math.abs(z)
-      const lead=Math.min(65,Math.round(reach*.58)+5)
+      const lead=novice?0:Math.min(65,Math.round(reach*(regular?.27:.58))+5)
       const ahead=Math.min(lead,this.ray(target.x,target.z,target.dir,lead,target.id))
       x+=dx(target.dir)*ahead;z+=dz(target.dir)*ahead
     } else {
@@ -505,7 +514,7 @@ export class World {
       if (lane>safe && Math.abs(cross)>radius*.5) {this.command(p,toward);return}
       if (forward<0 && Math.max(left,right)>safe) {this.command(p,left>right ? -1:1);return}
     }
-    if (!easy && p.ready<=this.tick && gap>Math.min(64,hz*1.55) && forward>25 && Math.random()<.17)
+    if (!easy && !novice && p.ready<=this.tick && gap>Math.min(64,hz*1.55) && forward>25 && Math.random()<(regular?.08:.17))
       this.command(p,2)
   }
   command(p,action,seq=0) {
@@ -865,7 +874,10 @@ export class World {
     let team=0,winner=null
     if (this.objective) {
       const scores=this.totals()
-      const diff=this.roundWins[0]-this.roundWins[1] || scores[0]-scores[1] || this.matchKills[0]-this.matchKills[1]
+      const rounds=this.roundWins[0]-this.roundWins[1],points=scores[0]-scores[1]
+      // KOs/lives decide each round. In objective playlists it is the total
+      // captures and control points across all rounds that decide the match.
+      const diff=(this.mode==='war'?rounds||points:points||rounds)||this.matchKills[0]-this.matchKills[1]
       team=diff>0 ? 1 : diff<0 ? 2 : 0
     } else {
       const [a,b]=[...this.riders.values()].sort((a,b)=>b.roundWins-a.roundWins || byMerit(a,b))
@@ -893,6 +905,7 @@ export class World {
   }
   resetRound() {
     if (this.result?.phase==='podium') {
+      balanceSkills(this)
       this.roundEnd=this.tick+HEAT*this.hz
       beginMatch(this)
       this.round=1

@@ -104,9 +104,9 @@ test('fixed private maps skip the vote on every match and honor 1v1, 2v2 and 3v3
     advance(w,w.startAt)
     w.finishMatch()
     advance(w,PODIUM*w.hz)
-    assert.equal(w.pregame.phase,'opponents')
+    assert.equal(w.pregame.phase,'countdown')
     assert.equal(w.map,map)
-    assert.equal(w.startAt-w.tick,12*w.hz)
+    assert.equal(w.startAt-w.tick,COUNTDOWN_SECONDS*w.hz)
   }
 })
 

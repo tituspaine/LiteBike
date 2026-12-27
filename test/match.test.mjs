@@ -75,7 +75,7 @@ test('every team mode counts enemy KOs separately from objective score and reset
     w.roundEnd=w.tick+1
     w.step()
     assert.equal(w.result.phase,'podium')
-    assert.equal(w.result.team,1)
+    assert.equal(w.result.team,mode==='war'?1:2)
   }
 })
 

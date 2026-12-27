@@ -1,3 +1,6 @@
+import {career} from './career.js'
+import {seriesControls} from './series.js'
+import {controlLayout} from './control-layout.js'
 import {setupHome} from './home.js'
 import {battleModes,playlists,rules,armory} from './space-kit.js'
 import {isGround,guns} from './ground.js'
@@ -37,6 +40,8 @@ function notify(s){$('notice').hidden=false;$('notice').textContent=s;clearTimeo
 const account=vault(notify)
 const music=soundtrack(motor,profile,notify)
 const pace=new Pacing()
+let book,series,style,layout
+const relay=()=>mode==='relay'
 let lastTrigger=-10
 const telemetry=new URLSearchParams(location.search).get('perf')==='1'
 const results=makeResults({teamNames,motor})
@@ -72,6 +77,13 @@ function stats(){
   const bits=[]
   if(f?.online)bits.push(f.me.alias,f.humans+' ONLINE',f.ping?f.ping+' MS':'LIVE')
   else bits.push(game.status.toUpperCase())
+  if(f?.players){
+    const bots=f.players.filter(p=>p.bot)
+    if(bots.length){
+      const ranks=['novice','regular','ace'].map(k=>[k,bots.filter(p=>p.skill===k).length]).filter(a=>a[1])
+      if(ranks.length)bits.push('AI '+ranks.map(([k,n])=>n+' '+k).join(' / '))
+    }
+  }
   if(pace.fps)bits.push(pace.fps+' FPS')
   if(pace.p95)bits.push('P95 '+pace.p95+' MS')
   const screen=display.renderer?.domElement
@@ -95,10 +107,11 @@ function sound(){profile.muted=!profile.muted;if(!profile.muted)motor.unlock();u
 async function online(){
   if(game||doc.hidden)return
   const id=++version
+  if(relay()){$('presence').textContent='PRIVATE';return}
   try{
     const r=await fetch('/status?mode='+mode,{cache:'no-store',signal:AbortSignal.timeout(6500)})
     const s=await r.json();if(id!==version||s.mode!==mode)return
-    $('presence').textContent=s.humans?s.humans+' ONLINE':'GRID ONLINE';$('online').style.setProperty('--dot','#c2ff36')
+    $('presence').textContent=s.humans?s.humans+' ONLINE · '+s.bots+' AI':'GRID ONLINE';$('online').style.setProperty('--dot','#c2ff36')
   }catch{if(id===version){$('presence').textContent='OFFLINE';$('online').style.setProperty('--dot','#ffad77')}}
 }
 let art,foot,hudSpace,previewGun=null
@@ -108,28 +121,33 @@ function getArt(){
   return art
 }
 function toggleStyle(space){
-  if(game||isGround(mode)===space)return
+  if(game||!relay()&&isGround(mode)===space)return
   closeStudio()
   const next=space?profile.footMode:profile.rideMode
-  mode=profile.mode=modes.includes(next)&&isGround(next)===space?next:space?'outpost':'multiplayer'
+  mode=profile.mode=modes.includes(next)&&next!=='relay'&&isGround(next)===space?next:space?'outpost':'multiplayer'
   change();online();account.save()
 }
 function primary(){return mode==='snipers'?3:profile.primary||0}
 function change(){
   const space=isGround(mode)
   doc.body.classList.toggle('onfoot',space)
+  doc.body.classList.toggle('relay',relay())
+  $('relayTab').setAttribute('aria-pressed',relay())
+  $('range').hidden=!space||relay()
+  $('relayHelp').hidden=!relay()
   $('rideTab').setAttribute('aria-pressed',!space)
-  $('footTab').setAttribute('aria-pressed',space)
-  profile[space?'footMode':'rideMode']=mode
-  $('play').querySelector('span').textContent=space?'DEPLOY':'ENTER ARENA'
+  $('footTab').setAttribute('aria-pressed',space&&!relay())
+  if(!relay())profile[space?'footMode':'rideMode']=mode
+  $('play').querySelector('span').textContent=relay()?'HOST RELAY':space?'DEPLOY':'ENTER ARENA'
   $('rotate').querySelector('p').textContent=space?'Move with your left thumb, drag to look with your right and tap an enemy to fire.':'Steer on the left. Tap a rider to shoot or drag the right stick to aim.'
 
-  $('mode').querySelector('b').textContent=mode==='ctf'?'Capture flag':names[modes.indexOf(mode)]
+  $('mode').querySelector('small').textContent=relay()?'Operation':'Mode'
+  $('mode').querySelector('b').textContent=relay()?'How to play':mode==='ctf'?'Capture flag':names[modes.indexOf(mode)]
   doc.querySelector('.intro p').textContent=modes.indexOf(mode)>3?descriptions[modes.indexOf(mode)]:'Three minutes. First to five KOs wins the round.'
   if(space){
     $('stage').querySelector('b').textContent=guns[primary()].name
     $('sector').textContent='ORBITAL'
-    $('locationTitle').textContent='SPACE WAR'
+    $('locationTitle').textContent=relay()?'RELAY':'SPACE WAR'
     return
   }
   $('stage').querySelector('b').textContent=gun(profile.weapon).name
@@ -138,12 +156,13 @@ function change(){
   display.world?.setStage(stage)
 }
 function choose(){
+  if(relay()){panel('guide','Relay');return}
   const wrap=$('choices')
   wrap.replaceChildren()
   names.forEach((title,i)=>{
-    if(isGround(mode)!==isGround(modes[i]))return
+    if(modes[i]==='relay'||isGround(mode)!==isGround(modes[i]))return
     const b=doc.createElement('button'),span=doc.createElement('span')
-    b.textContent=title;span.textContent=descriptions[i];b.append(span)
+    b.textContent=title;span.textContent=(['multiplayer','outpost'].includes(modes[i])?'Quick play · ':'')+descriptions[i];b.append(span)
     b.setAttribute('aria-pressed',mode===modes[i])
     b.onclick=()=>{
         if(i>=5&&!isGround(mode)){
@@ -242,23 +261,25 @@ function go(offline,options={}){
 }
 function setSticks(){
   $('hud').classList.toggle('dual',navigator.maxTouchPoints>0&&profile.touchScheme!=='swipe')
-  $('riderHint').textContent=profile.touchScheme==='swipe'?'SWIPE LEFT SIDE TO TURN   ·   AIM ON THE RIGHT':'LEFT STICK TO STEER   /   TAP A RIDER TO FIRE'
+  $('riderHint').textContent=profile.leftHand?'STEER ON THE RIGHT   /   TAP TO FIRE':profile.touchScheme==='swipe'?'SWIPE LEFT SIDE TO TURN   ·   AIM ON THE RIGHT':'LEFT STICK TO STEER   /   TAP A RIDER TO FIRE'
 }
 function startGame(offline,options){
   if(game||!display)return
   closeStudio();display.inLobby?.(false);clearTouch();arenaMap=-1;pace.reset();explicitOffline=offline;setName();motor.start();music.play('battle');lastStatus=0;lastM=null;rankKey='';monitor=0
   $('telemetry').hidden=true
   $('notice').hidden=true;doc.activeElement?.blur()
-  game=new Game({...options,side:profile.warSide||0,name:profile.name,color:profile.color,model:profile.model,kit:profile.kit,weapon:isGround(mode)?primary():profile.weapon||0,tuning:isGround(mode)?profile.magazines?.[primary()]||0:profile.tuning||0,mode,offline})
+  book.reset()
+  game=new Game({...options,skillRating:profile.skillRating??1000,side:isGround(mode)?0:profile.warSide||0,name:profile.name,color:profile.color,model:profile.model,kit:profile.kit,weapon:isGround(mode)?primary():profile.weapon||0,tuning:isGround(mode)?profile.magazines?.[primary()]||0:profile.tuning||0,mode:options.range?'range':mode,offline})
   social=new Social({profile,save:account.save,notify});social.attach(game)
   if(game.ground){
     motor.hold(true)
-    hudSpace=spaceHUD({motor,profile,award,save:account.save,exit:leave})
+    hudSpace=spaceHUD({motor,profile,award,save:account.save,exit:leave,choose:code=>game.groundInput(0,0,0,code)})
     foot=footControls(game,profile,()=>f,()=>getArt()?.camera,()=>!!game&&!doc.hidden&&!doc.querySelector('dialog[open]'),(id,t)=>{
       hudSpace.preview(id,t)
       if(display.renderer&&art)art.kick=1
     })
   }
+  layout.apply()
   game.onquick=showQuick
   $('return').hidden=$('fade').hidden=$('pings').hidden=$('radio').hidden=true
   $('hud').classList.remove('teamPlay')
@@ -275,6 +296,7 @@ function startGame(offline,options){
   announce(offline?'PRACTICE':'JOINING GRID',5000)
 }
 function leave(){
+  series.close();book.close();layout.close()
   foot?.close();hudSpace?.close();foot=hudSpace=null
   clearTouch();results.close();intro.close();modal.close();chat.close();social?.destroy();social=null
   try{screen.orientation?.unlock?.()}catch{}
@@ -382,6 +404,7 @@ function update(dt,t){
       }
     }else if(e.type==='block'&&e.id===m.id)motor.fx('block')
     else if(e.type==='duel'){
+      profile.skillRating=Math.min(1600,Math.max(800,(profile.skillRating??1000)+e.change));account.save()
       if(e.result==='win'){profile.credits+=25;profile.xp+=20;profile.level=1+Math.floor(profile.xp/100);account.save()}
       announce('DUEL '+e.result.toUpperCase()+'  '+e.score+'–'+e.otherScore+'  '+(e.change>0?'+':'')+e.change,2200)
     }else if(e.type==='winner'){
@@ -421,7 +444,7 @@ function update(dt,t){
   put('lives',(m.team?teamNames[m.team].toUpperCase()+'  /  ':'')+m.lives+(m.lives===1?' LIFE':' LIVES'))
   fillMeter($('lifePips').firstElementChild,m.lives/4)
   put('kos',m.kos);put('rank',m.kos||m.deaths||f.players.some(p=>p.kos||p.deaths)?'#'+m.rank:'—')
-  put('connection',f.online?m.alias+'  ·  '+f.humans+' ONLINE  ·  '+(f.ping||'—')+' MS':f.status.toUpperCase())
+  put('connection',f.online?m.alias+'  ·  '+f.humans+' ONLINE · '+(f.players.length-f.humans)+' AI · '+(f.ping||'—')+' MS':f.status.toUpperCase())
   if(telemetry&&pace.fps){
     $('telemetry').hidden=false
     put('telemetry',pace.fps+' FPS   /   '+pace.p95+' MS P95   /   '+(f.ping||'—')+' MS RTT')
@@ -495,6 +518,9 @@ let livePaint,quickTimer,quickNext=0,radioTimer,lastBeat=0,lastImpact='',afterTu
 const needsTurn=()=>navigator.maxTouchPoints>0 && innerWidth<innerHeight && innerWidth<900
 function settingsLabels(){
   stats()
+  $('tapAds').textContent='One-tap ADS · '+(profile.hipFire?'Off':'On')
+  $('handed').textContent=profile.leftHand?'Move · Right hand':'Move · Left hand'
+  $('toggleNames').hidden=isGround(mode)
   $('graphics').textContent='Graphics · '+({Low:'Performance',High:'Detail',Auto:'Auto'}[profile.quality]||'Auto')
   $('touchMode').textContent=isGround(mode)?'Look speed · '+Math.round((profile.lookSpeed||1)*100)+'%':profile.touchScheme==='swipe'?'Controls · Swipes':profile.touchScheme==='heading'?'Steering · Heading':'Steering · Smooth'
   $('toggleNames').hidden=isGround(mode)
@@ -595,7 +621,7 @@ function checkLink(){
   const str=location.hash.slice(1)
   const party=/^party=([a-f0-9]{32})$/.exec(str)
   const live=/^match=([a-z]+)\.([a-f0-9]{12})$/.exec(str)
-  if(!party&&!(live&&modes.includes(live[1])))return
+  if(!party&&!(live&&modes.includes(live[1])&&live[1]!=='relay'))return
   const button=doc.createElement('button')
   button.textContent=party?'Join pregame room':'Join '+names[modes.indexOf(live[1])]+' match'
   button.onclick=()=>{
@@ -610,6 +636,17 @@ function checkLink(){
 
 function controls(){
   setupHome()
+  book=career(profile,account.save,c=>{
+    style=c
+    display.bike?.userData.livery?.(c)
+    if(display.table)display.table.changed=true
+  })
+  series=seriesControls({notify,recap:book.recap,getRating:()=>profile.skillRating??1000})
+  layout=controlLayout(profile,account.save,settingsLabels)
+  $('relayTab').onclick=()=>{
+    if(game||relay())return
+    closeStudio();mode=profile.mode='relay';change();online();account.save()
+  }
   $('rideTab').onclick=()=>toggleStyle(false)
   $('footTab').onclick=()=>toggleStyle(true)
   music.controls()
@@ -644,7 +681,8 @@ function controls(){
   }
   $('clan').onclick=()=>social?social.openClan():openClan({profile,save:account.save,notify})
 
-  $('launch').onsubmit=e=>{e.preventDefault();go(false)}
+  $('launch').onsubmit=e=>{e.preventDefault();if(relay())partyUI.open();else go(false)}
+  $('range').onclick=()=>go(true,{range:true})
   $('practice').onclick=()=>go(true);$('random').onclick=()=>{input.value=rand();setName()}
   input.onchange=setName
   $('profile').onclick=account.open
@@ -664,7 +702,7 @@ function controls(){
     pace.reset();display.setQuality(profile.quality);settingsLabels();account.save()
   }
   $('dismiss').onclick=$('resume').onclick=()=>modal.close()
-  $('exitResults').onclick=$('leave').onclick=leave;$('pause').onclick=pause;$('camera').onclick=view;$('friends').onclick=()=>social?.s?.phase==='invite'?social.open():chat.open()
+  $('dropMatch').onclick=$('exitResults').onclick=$('leave').onclick=leave;$('pause').onclick=pause;$('camera').onclick=view;$('friends').onclick=()=>social?.s?.phase==='invite'?social.open():chat.open()
   for(const a of ['boost','block']){
     $(a).onpointerdown=e=>{e.preventDefault();act(a)}
     $(a).onclick=e=>{if(!e.detail)act(a)}
@@ -672,6 +710,7 @@ function controls(){
   guardGestures(doc,$('scene'),$('hud'),()=>!!game&&!doc.querySelector('dialog[open]'))
   riding=bindRiding($('scene'),$('fire'),{
     enabled:()=>!!game&&!game.ground&&!!f?.me&&!f.me.dead&&!f.pregame&&!f.result&&!doc.querySelector('dialog[open]'),
+    reverse:()=>!!profile.leftHand,
     analog:()=>profile.touchScheme!=='heading'&&!display.tactical,
     pick:(x,y)=>{
       const m=f.me,p=display.pick?.(m,x,y)
@@ -712,7 +751,7 @@ function controls(){
   })
   let resizeTask
   window.addEventListener('resize',()=>{
-    clearTimeout(resizeTask);clearTouch()
+    clearTimeout(resizeTask);clearTouch();foot?.clear();layout.apply()
     resizeTask=setTimeout(()=>display.resize(),75)
     if(afterTurn&&!needsTurn()){
       const next=afterTurn;afterTurn=null;$('rotate').close();next()
@@ -733,13 +772,19 @@ let lastPaint=0
 function loop(ms){
   requestAnimationFrame(loop)
   if(doc.hidden||(results.active||f?.pregame?.phase==='vote')&&ms-lastPaint<28)return
+  if(game?.party&&game.status==='unavailable'){leave();notify('Room closed. Ask the host for a new invite.');return}
+  if(game?.party&&game.status==='reconnecting'){
+    if($('rejoin').hidden){$('rejoin').hidden=false;foot?.clear();clearTouch();social.update({online:false,players:[]})}
+    return
+  }
+  if(!$('rejoin').hidden)$('rejoin').hidden=true
   if(isGround(mode)){
     if(!game&&ms-lastPaint<33)return
     const dt=Math.min((ms-prevTime)*.001,.1),t=ms*.001
     prevTime=lastPaint=ms
     const a=getArt()
     if(!game){
-      if(a)a.dock(t,previewGun??primary())
+      if(a)a.dock(t,previewGun??primary(),style)
       else flatSpace(display,null)
       return
     }
@@ -748,9 +793,14 @@ function loop(ms){
     if(game.status==='unavailable'){leave();notify('This match is unavailable. Try another room.');return}
     if(!f?.me)return
     paceDisplay(ms)
-    hudSpace.play(f,t,a?.camera)
-    if(a)a.draw(f,dt,t)
-    else flatSpace(display,f)
+    f.cosmetics=style
+    f.lowDetail=display.quality==='Low'||display.limit<1
+    const perspective=hudSpace.play(f,t,a?.camera)
+    book.play(f,t,social.isAudible())
+    series.play(f,game)
+    if(a)a.draw(perspective,dt,t)
+    else flatSpace(display,perspective)
+    book.painted()
     if(t-monitor>.2){
       $('quick').hidden=!f.online
       social.update(f);music.voice(social.isAudible());monitor=t
@@ -770,10 +820,14 @@ function loop(ms){
     if(f.pregame&&f.pregame.phase!=='vote'&&intro.active)paceDisplay(ms)
     f.aim=riding.sight==='forward'?f.me.dir:riding.sight
     update(dt,t)
+    if(!game)return
+    book.play(f,t,social.isAudible())
+    series.play(f,game)
   }
   if(game&&(!f?.me||f.result||f.pregame))return
   if(game&&f?.me)paceDisplay(ms)
   display.draw(f,dt,t)
+  if(game)book.painted()
 }
 async function init(){
   await account.ready

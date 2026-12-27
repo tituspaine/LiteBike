@@ -10,10 +10,11 @@ const light='lamp',glass='visor'
 let skin
 function armorSurface(palette,paint,pulse){
   return new T.ShaderMaterial({
-    uniforms:{palette:{value:palette},paint:{value:paint},pulse},
+    uniforms:{palette:{value:palette},paint:{value:paint},pulse,solar:{value:false}},
     side:T.DoubleSide,
     vertexShader:`
       uniform mat4 palette[17];
+      uniform bool solar;
       attribute vec4 pigment;
       attribute float joint;
       varying vec3 N,V,P;
@@ -28,6 +29,11 @@ function armorSurface(palette,paint,pulse){
         V=cameraPosition-p.xyz;
         P=position;
         coat=pigment;
+        // Local ceramic plates only. Keep the rubber, visor and clan LEDs.
+        if(solar&&pigment.a<-.5){
+          float band=step(.77,fract(.4+position.y*7.+abs(position.x)*3.));
+          coat.rgb=mix(vec3(.69,.73,.75),vec3(.82,.42,.073),band);
+        }
         gl_Position=projectionMatrix*viewMatrix*p;
       }`,
     fragmentShader:`
@@ -93,8 +99,8 @@ export function performer(){
   const b=skin?null:{p:[],n:[],c:[],bone:[],ids:[]}
   function part(joint,finish,g){
     const offset=b.p.length/3,idx=bones.indexOf(joint)
-    const kind=finish===light?1:finish===glass?2:0
-    const rgb=new T.Color(kind?0xffffff:finish)
+    const kind=finish===light?1:finish===glass?2:finish===armor?-1:0
+    const rgb=new T.Color(kind>0?0xffffff:finish)
     if(!g.attributes.normal)g.computeVertexNormals()
     const {position:p,normal:n}=g.attributes
     for(let i=0;i<p.count;i++){
@@ -392,17 +398,19 @@ export function performer(){
   }
   // The same pressure suit is used on foot. The grips are transformed
   // from the equipped weapon mount so the hands follow aim and recoil.
-  function groundPose(color,phase,speed,breath,pitch,mount,support,side,hero=false){
+  function groundPose(color,phase,speed,breath,pitch,mount,support,side,hero=false,suit=false,salute=0,slide=0,sprint=0,jump=0){
     paint.set(color)
+    material.uniforms.solar.value=suit
     pulse.value=.6+.4*Math.sin(3*breath)
     const wave=Math.sin(phase),bounce=Math.cos(phase*2)*speed
-    root.set(.035*wave*speed,.994-.035*bounce+.008*Math.sin(breath*2.1),.05)
+    root.set(.035*wave*speed+.042*slide,.994-.035*bounce+.008*Math.sin(breath*2.1)-.784*slide,.05-.17*slide)
     mesh.boundingSphere.center.copy(root)
-    pelvis.rotation.set(0,.2+.145*wave*speed,0)
+    pelvis.rotation.set(.5*slide,.2+.145*wave*speed,.065*slide)
     torso.position.copy(root)
-    torso.rotation.set(-.12+.33*pitch-.12*speed,.22+.05*wave*speed,.03,'YXZ')
+    torso.rotation.set(-.12+.33*pitch*(1-slide)-.12*speed-.17*sprint+.72*slide,
+      .22+.05*wave*speed-.32*slide,.03+.126*slide,'YXZ')
     local(helmet.position,0,.847,-.068)
-    helmet.rotation.set(pitch-.09,hero?-.21+.12*Math.sin(breath*.64):.04*wave*speed,-.023,'YXZ')
+    helmet.rotation.set(pitch-.09+.145*salute,hero?-.21+.12*Math.sin(breath*.64):.04*wave*speed,-.023,'YXZ')
     local(zip.position,0,.148,-.181)
     zip.quaternion.copy(torso.quaternion)
     zip.rotateX(-.081)
@@ -411,19 +419,30 @@ export function performer(){
     slider.quaternion.copy(torso.quaternion)
     for(const {sign,thigh,shin,boot,arm,forearm,hand} of limbs){
       const f=wave*sign,lift=Math.max(0,Math.cos(phase)*sign)*speed
-      target.set(sign*.19,.106+.26*lift,.014+sign*.16*(1-speed)-.395*f*speed)
+      target.set(sign*.19,.106+(.26+.118*sprint)*lift,.014+sign*.16*(1-speed)-(.395+.094*sprint)*f*speed)
       target.x+=f*speed*side*.29
+      // Pull the trailing leg under the hips in flight. Slide on the
+      // outside thigh, one heel forward and the other boot tucked in.
+      if(jump)target.lerp(ref.set(sign*.17,sign>0?.29:.47,sign>0?-.21:.53),jump)
+      if(slide)target.lerp(ref.set(sign*.215,.187,sign>0?-1.083:-.633),slide)
       boot.position.copy(target)
-      boot.rotation.set(-.4*lift,-sign*.12,0)
+      boot.rotation.set(-.4*lift-.48*jump+1.11*slide,-sign*.12,0)
       joint.set(sign*.151,0,0).applyQuaternion(pelvis.quaternion).add(root)
-      limb(thigh,shin,joint,target,.52,pole.set(sign*.21,0,-1))
+      limb(thigh,shin,joint,target,.52,pole.set(sign*(.21+.21*slide),slide,-1))
       target.set(sign>0?0:-.019,sign>0?-.086:-.062,sign>0?0:-support)
       target.applyQuaternion(mount.quaternion).add(mount.position)
+      const raise=sign<0?salute:0
+      if(raise){
+        ref.set(-.209,.062,-.179).applyQuaternion(helmet.quaternion).add(helmet.position)
+        target.lerp(ref,raise)
+        target.x-=.137*Math.sin(raise*PI)
+      }
       hand.position.copy(target)
       hand.quaternion.copy(mount.quaternion)
       hand.rotateZ(sign>0?.11:1.03)
+      if(raise)hand.rotateX(raise*.82)
       local(joint,sign*.263,.589,0)
-      limb(arm,forearm,joint,target,.382,pole.set(sign*.5,-.96,.25))
+      limb(arm,forearm,joint,target,.382,pole.set(sign*(.5+.52*raise),-.96+.78*raise,.25-.35*raise))
     }
   }
   return {group,pose,groundPose,root,helmet,slider,boots:limbs.map(p=>p.boot)}

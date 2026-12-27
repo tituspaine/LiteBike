@@ -2,7 +2,19 @@
 
 [Biker Lite](https://bikerlite.com/) · [Cloudflare direct link](https://lightbike.tituspainework.workers.dev/)
 
-Choose **Ride** for bike matches or **Space War** for first-person combat. Both play in landscape. The lobby remembers your last playlist in each. See the [design roadmap](ROADMAP.md) for proposed next steps.
+Choose **Ride** for bikes, **Space War** for first-person combat or **Relay** to switch between the two. Play in landscape. Use **Space War → Range** for a local moving target, breakable cover, accuracy, headshots and replenishing equipment. Range practice earns no XP or credits.
+
+## Relay
+
+Choose **Practice** or **Host Relay**. A room can play 1v1, 2v2 or 3v3. Ride over the core in the middle and follow the gold arrow. Pull back on the stick to brake at an enemy dock. Tap Dismount, charge the core inside their station, return to the parked bike and ride into either home dock. On a keyboard, use A/D to steer, S to brake, Shift to boost and E at a dock or beside your bike.
+
+Three deliveries win. At three minutes the trailing team gets 15 seconds of overtime only if it holds the core. A breach assist, interception or delivery earns 20 XP and counts equally in the Relay MVP ranking. Friendly trails can be cleared. Enemy trails kill on contact. The mode is limited to private rooms and practice during playtesting.
+
+## Starting difficulty
+
+Easy has only novice bots. Your first six-seat solo game with five bots has four novices and one regular. In a new player's 3v3 with five bots, expect three novices and two regulars. More advanced lobbies encounter the original ace pilots. Check the pause menu to see the live mix.
+
+A local difficulty estimate changes with completed matches and duel performance. Only a four-level preference goes to the room. Automatic selection uses the lower median of player preferences, with current duel rating as a minimum for ranked bot difficulty. Hosts can set the target rank for a private room. This adjusts the AI and never changes human damage or equipment.
 
 ## Space War
 
@@ -19,9 +31,12 @@ The first team or player to reach the goal wins. At three minutes the higher sco
 
 - **Move and shoot.** Walk with the left thumb and drag on the right to look. Tap a visible enemy anywhere outside the controls or tap the environment to fire at that point. Hold and drag the trigger for sustained fire. The reticle toggles zoom, the circular arrow reloads and the paired arrows switch to a Talon sidearm. Choose look sensitivity in Settings.
 - **Desktop.** WASD moves. Click to aim at a point or press L for mouse look and fire at the crosshair. Use right-click or C to zoom, R to reload and X to switch weapons. Escape releases the mouse. Press it again for the menu.
+- **One-tap ADS.** By default the trigger aims down the sight while firing. The scope icon toggles manual aiming. Settings lets you disable automatic ADS, mirror the movement hand, or drag Fire and Scope into new positions.
+- **Movement.** Push the stick fully forward to sprint, run through glass, hit the up arrow to jump or use the low arrow to slide while moving. Desktop uses Shift, Space and Z or Ctrl. Follow the chevrons to the Skybridge on Meridian Dock, Overwatch on Frost Relay, or the Spine and the covered Burrow on Solar Forge. These raised routes apply to Space War playlists. Relay and Range use their own ground-level routes.
+- **Equipment.** On foot, aim down to place a mine or throw it against a surface with Mine (V). A shot can disarm it. Smoke (B) blocks sight and tap assistance while bullets can still pass through. Frag (G) can shatter fragile cover. Neither explosive damages the thrower or allies. Each item has one charge per life. Snipers carry only smoke.
 - **Build a loadout.** Vektor favors medium range, Kestrel fires fastest, Monsoon rewards close shots and the Atlas rail rifle penetrates light cover. Fast reload and extended magazines trade capacity for reload time. Each primary remembers its own choice on this device.
 - **Read the materials.** Shoot blue glass and striped panels to open routes. Heavy walls stop shots. The Atlas retains 81% of its damage through glass and 59% through a panel. Ordinary rounds stop at the first barrier even when they break it. Meridian Dock has glazed corridors, Frost Relay has long lanes and Solar Forge has narrow approaches to a central reactor.
-- **Stay alive.** Health starts regenerating after four seconds without damage. Return after three seconds with a 1.5-second shield that drops on firing. Red diamonds identify enemies and white dots identify teammates. The amber arrow points toward the Hardpoint.
+- **Stay alive.** Health starts regenerating after four seconds without damage. Return after ten seconds with a 1.5-second shield that drops on firing. Watch alive teammates using the arrows and change the next primary weapon or magazine during that countdown. Solo has no teammate camera. Snipers keep the stock Atlas. Red diamonds identify enemies and white dots identify teammates. The amber arrow points toward the Hardpoint.
 - **Progress.** Earn 10 XP per ten uncontested seconds on the point, plus normal KO and match rewards. Each weapon earns 50 bonus credits at 10, 30, 75 and 150 eliminations.
 
 The Space War simulation in `src/ground.js` runs at 30 Hz in practice and on Cloudflare. The server validates movement, traces shots and owns health, obstacles and results. It allows up to 100 ms of target history on the initial trigger press. Rewind excludes prior lives and targets that have reached cover. The browser predicts movement and first-shot feedback. WebGL uses the current rendering context. The 2D fallback uses a top-down view.
@@ -35,7 +50,7 @@ Ride in landscape. Each rider has a unique trail color. Riding across your own t
 - **Vote.** Choose between two randomly drawn arenas in six seconds. Bots vote too. Ties resolve randomly. A private host can select the arena directly. Riders entering a match in progress join its current phase.
 - **Walkout.** The opposing riders enter first, followed by your side. Tunnel cameras show the equipped bikes, weapons and previous match stats. The countdown starts after both entrances. In 2D, the same lineups appear as stills.
 - **Race.** The total clock runs for three minutes, including five-second intermissions. A solo round goes to the first rider with five KOs or the last one standing. Teams win rounds by scoring eight KOs or exhausting the opposition’s twelve lives. The round standings show the leader and each rider’s results. Lives and trails reset for the next round.
-- **Finish.** Round wins decide the match. Team ties use objective points, then team KOs. Solo ties use total KOs, then fewer deaths. The individual podium uses KOs, then fewer deaths, then rounds won. It shows the top three, or both riders in a duel. The MVP replay reconstructs a real knockout from movement and impact data, favoring streaks, speed and close passes. No knockout means no replay. The next match starts after twelve seconds.
+- **Finish.** Hardpoint, Capture the Flag and Frontline compare total objective points, then rounds, then KOs. Clan War and solo prioritize round wins. Ride keeps its three-second respawn. Solo ties use total KOs, then fewer deaths. The individual podium uses KOs, then fewer deaths, then rounds won. It shows the top three, or both riders in a duel. The MVP replay reconstructs a real knockout from movement and impact data, favoring streaks, speed and close passes. No knockout means no replay. The next match starts after twelve seconds.
 
 ## Showroom
 
@@ -102,8 +117,10 @@ Public team matches are 3v3. Private hosts can pick 1v1, 2v2 or 3v3, or choose t
 
 ## Rooms and chat
 
-- Open **Rooms** to host a private match or a clan scrim. Select a mode and target rank, then share the link or post a room invitation in World or Clan chat. Anyone with the link can join before launch. A clan scrim describes the match and does not verify membership. Rank is a preference.
+- Open **Rooms** to host a private match or a clan scrim. Select a mode and target rank, then share the link or post a room invitation in World or Clan chat. Anyone with the link can join before launch. Clan team rooms use a best-of-three series with alternating map picks. Two wins end it early, with a draw possible after game three. Captains are the first connected players on each side. Clan membership is not verified.
 - Guests ready up. Mode or rank changes reset readiness. The host can launch with AI in open seats. The server issues temporary seat tickets at launch and closes the lobby to new arrivals.
+- A private seat stays tied to its ticket while the room exists. A bot takes over on disconnect, keeping the same player ID, resources, team and points. It can gain or lose ground. A returning socket takes back that seat. If everyone drops, the private simulation pauses for up to 30 seconds. A Worker restart or closing the tab can end recovery.
+- **Rematch** shortens the wait when all humans agree. Repeated Ride matches skip the full entrances. **Stay together** holds a public group for the next game when everyone agrees. **Switch sides** needs a willing opponent or an available bot. Active clan series keep sides locked.
 - World messages are public to riders currently viewing World. Tap a rider ID to mute them. Quick phrases reach the current match only. Use the speaker to silence active audio and the microphone. Private voice requires permission.
 - Clan messages are encrypted in the browser with a shared group key distributed via verified direct links. Members should reconnect to the founder after roster changes to sync keys. A removed member may still read traffic sent under an old key by devices that have not synced. Group keys do not verify individual authorship.
 
@@ -116,11 +133,19 @@ Choose a trail color and a chassis. R-07 is the baseline. Kestrel extends boost,
 - Spend credits on Pulse rims, Ion fins and Twin jets. These kits change appearance. Each 100 XP gives a level. At level 3 (200 XP), use the shield button to found a clan.
 - In a live arena, open chat and invite the other rider by their session alias. After connecting, both riders add each other as friends. The founder can invite friends of any level. Rosters support up to 24 members and update on direct reconnect with the founder.
 
+## Career and highlights
+
+Open the lobby trophy. Track one of four challenges at a time. Changing challenges preserves your progress. Precision earns a weapon engraving, Support earns the Solar suit, Control earns a salute, and Pursuit earns a bike fairing. Completing two unlocks local clan accents. These are cosmetic.
+
+Recap and Highlights show a silent tactical replay built from recent positions and confirmed events. The last highlight lives in the open tab. Choose Prepare clip, then Save or Share. Devices without compatible video capture get a still image. No identity, microphone or chat is included.
+
+Local reports are opt-in and keep the most recent twelve results on this device. Input measures event handling to frame submission, not display latency. JS heap is shown only where available. See the [playtest checklist](ROADMAP.md).
+
 ## Privacy and fair play
 
 The browser stores the profile, callsign, settings, contact keys, friend list, clan roster, recent direct messages, credits and progression. The rider menu offers optional passphrase encryption. There is no cloud recovery. Clearing site data loses the local profile. Storage is specific to the browser and site address.
 
-The Worker assigns a temporary alias. In-memory Cloudflare Durable Objects handle live movement, cosmetics, input limits, boosts, collisions, team scores, ratings, temporary room seats, connection signaling and live World and Clan message delivery. There is no server-side chat history. When the last rider leaves a match its simulation is discarded. The game makes no database writes. Worker invocation logs and traces are disabled in the deployment configuration. Infrastructure providers still process connection metadata.
+The Worker assigns a temporary alias. In-memory Cloudflare Durable Objects handle live movement, cosmetics, input limits, boosts, collisions, team scores, ratings, temporary room seats, connection signaling and live World and Clan message delivery. There is no server-side chat history. Public simulations are discarded when empty. Empty private rooms have a short reconnect window. The game makes no database writes. Worker invocation logs and traces are disabled in the deployment configuration. Infrastructure providers still process connection metadata.
 
 Direct text and opt-in microphone audio use one-to-one WebRTC. Cloudflare STUN helps peers discover routes. Accepting a connection can reveal your network address to the other rider. No TURN fallback is provided, so some networks may prevent direct chat. The local mic display responds to real signal levels and returns to a flat line when silent or muted. Muting releases capture. The game does not record voice. Engine, weapon and impact sounds are synthesized locally.
 

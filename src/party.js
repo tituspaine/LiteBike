@@ -5,7 +5,7 @@ import { CAPACITY, modeOf, TEAM_MODES } from './sim.js'
 const VALID=/^[a-f0-9]{32}$/
 const ranks=['Any','Bronze','Silver','Gold','Platinum','Apex']
 const token=()=>crypto.randomUUID().replaceAll('-','')
-const validMode=m=>modeOf(m)===m
+const validMode=m=>m!=='range'&&modeOf(m)===m
 const validSettings=({mode,rank,capacity,map})=>validMode(mode) && ranks.includes(rank)
   && [2,4,CAPACITY].includes(capacity) && [null,0,1,2].includes(map)
 function send(ws,data) {
@@ -161,8 +161,11 @@ export class Party {
     // Use a separate public match identifier. No ticket or invitation code
     // is included in simulation packets, names or signaling messages.
     const {capacity,map,mode}=this
-    this.room=new this.Room(token().slice(0,12),()=>this.reset(),{capacity,map,private:true})
     const lineup=this.lineup(), seats=[...this.members.keys()]
+    const series=this.kind==='clan'&&TEAM_MODES.includes(mode)
+    const openingSide=lineup.find(p=>p.id===this.host)?.team
+    const opener=series&&map===null?Math.floor(Math.random()*3):map
+    this.room=new this.Room(token().slice(0,12),()=>this.reset(),{capacity,map:opener,private:true,series,openingSide,botRank:this.rank})
     this.members.clear()
     for(const [index,ws] of seats.entries()) {
       const ticket=token()
@@ -174,22 +177,28 @@ export class Party {
     // Active seats remain reconnectable until the last game socket departs.
     this.handoff=setTimeout(()=>{
       for(const [ticket,seat] of this.tickets) if(!seat.socket)this.tickets.delete(ticket)
-      if(!this.room?.clients.size)this.reset()
+      if(!this.room?.clients.size&&!this.room?.world)this.reset()
     },60000)
   }
   enter(url) {
     const q=url.searchParams, ticket=q.get('ticket')
     const seat=VALID.test(ticket) && this.tickets.get(ticket)
     if(!this.room || !seat || q.get('mode')!==this.mode) return reject('Invalid or expired game ticket.')
-    if(this.room.clients.has(seat.socket))return reject('This seat is already in use.',4009)
+    const prior=this.room.clients.get(seat.socket)
+    if(prior){
+      // Never displace a responsive guest. Retire a half-open socket
+      // when it has missed two heartbeats and its ticket has returned.
+      if(Date.now()-prior.seen<7500)return reject('This seat is already in use.',4009)
+      this.room.leave(seat.socket,4000,'Reconnected')
+    }
     // Build a fresh URL from explicitly allowed fields only. The caller's
     // room code, profile fields and team override are never forwarded.
     const join=new URL('/play',url.origin)
-    for(const k of ['model','kit','color','weapon','tuning']) if(q.has(k))join.searchParams.set(k,q.get(k))
+    for(const k of ['model','kit','color','weapon','tuning','band']) if(q.has(k))join.searchParams.set(k,q.get(k))
     join.searchParams.set('side',seat.side)
     const before=new Set(this.room.clients.keys())
-    const response=this.room.join(join,this.mode)
-    for(const ws of this.room.clients.keys()) if(!before.has(ws)) { seat.socket=ws;break }
+    const response=this.room.join(join,this.mode,seat)
+    for(const ws of this.room.clients.keys()) if(!before.has(ws)){seat.socket=ws;break}
     return response
   }
 }

@@ -1122,7 +1122,8 @@ const paintVertex=/*glsl*/`
 const paintFragment=/*glsl*/`
   varying vec3 albedo,local,N,V;
   varying float kind,tail;
-  uniform float boost,banks;
+  uniform float boost,banks,finish;
+  uniform vec3 trim;
   uniform vec3 paint;
   uniform sampler2D cards;
   float sq(float v){return v*v;}
@@ -1138,6 +1139,11 @@ const paintFragment=/*glsl*/`
       if(type==9.)lit+=vec3(.14,.025,.012)*boost;
     }else{
       bool paintwork=type==2.;
+      if(paintwork&&finish>.5){
+        float stripe=fract(local.z*1.45+local.y*.93+abs(local.x)*.82);
+        if(stripe<.15||stripe>.937)al=mix(al,trim,.84);
+        else if(stripe<.206)al*=.12;
+      }
       bool visor=type==3.;
       bool glass=visor||type==4.;
       bool tire=type==5.;
@@ -1209,7 +1215,7 @@ export function makeBike(color='#c2ff36',detail=true,suited=true){
   const bike=new T.Group(),api=bike.userData
   const paint=new T.Color(color),angle=new T.Vector3(),sine=new T.Vector3(),cosine=new T.Vector3(1,1,1)
   const uniforms={paint:{value:paint},sine:{value:sine},cosine:{value:cosine},lean:{value:0},
-    boost:{value:0},suspension:{value:0},cards:{value:null},banks:{value:0}}
+    boost:{value:0},finish:{value:0},trim:{value:new T.Color(0xffffff)},suspension:{value:0},cards:{value:null},banks:{value:0}}
   const mat=new T.ShaderMaterial({
     uniforms,side:T.DoubleSide,vertexShader:paintVertex,fragmentShader:paintFragment,
     defines:detail?{}:{DISTANT_RIDER:1}
@@ -1261,6 +1267,10 @@ export function makeBike(color='#c2ff36',detail=true,suited=true){
     api.chassis=model;api.kit=kit
     swap(0,model===4?7:model&3)
     swap(1,kit&3?(kit&3)+3:0)
+  }
+  api.livery=c=>{
+    uniforms.finish.value=c?.fairing?1:0
+    uniforms.trim.value.set(c?.color||0xffa85a)
   }
   api.tint=cssColor=>{
     paint.set(cssColor)

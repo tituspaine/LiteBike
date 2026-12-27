@@ -97,7 +97,10 @@ test('host approval, mode changes, targeted tickets, locked roster and reconnect
   assert.equal((await second.read()).room,packet.room)
   await first.close()
   const rejoined=connect(t,play+b.ticket)
-  assert.equal((await rejoined.read()).room,packet.room)
+  const again=await rejoined.read()
+  assert.equal(again.room,packet.room)
+  assert.equal(again.id,packet.id)
+  assert.deepEqual(again.add.find(p=>p[0]===packet.id),packet.add.find(p=>p[0]===packet.id))
 })
 
 test('six-seat cap, validation, host succession and launch with AI',async t=>{
@@ -223,4 +226,28 @@ for(const capacity of [2,4,6])test('fixed map and reserved seats hold through '+
   }
   assert.equal(frame.add.filter(p=>p[6]===1).length,capacity/2)
   assert.equal(frame.add.filter(p=>p[6]===2).length,capacity/2)
+})
+
+test('a delayed ticket cannot evict a reserved stand-in, even after the entire room drops', async t=>{
+  const code=key(),path='/party?party='+code
+  const host=connect(t,path+'&create=1&mode=strike&capacity=2')
+  await host.read('state')
+  const peer=connect(t,path)
+  await peer.read('state')
+  peer.send({type:'ready',ready:true})
+  await peer.read('state')
+  host.send({type:'start'})
+  const a=await host.read('launch'),b=await peer.read('launch')
+  const play='/play?party='+code+'&mode=strike&color=1&ticket='
+  const h=connect(t,play+a.ticket)
+  const first=await h.read()
+  await h.close()
+  const delayed=connect(t,play+b.ticket)
+  const packet=await delayed.read()
+  assert.equal(packet.room,first.room)
+  assert.ok(packet.players.find(p=>p.id===first.id)?.bot)
+  const resume=await connect(t,play+a.ticket).read()
+  assert.equal(resume.id,first.id)
+  assert.equal(resume.players.filter(p=>!p.bot).length,2)
+  assert.equal(new Set(resume.players.map(p=>p.color)).size,2)
 })

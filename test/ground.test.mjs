@@ -146,12 +146,12 @@ test('reloads and sidearm swaps preserve separate magazines, snipers never get a
   assert.equal(match.a.weapon,3)
 })
 
-test('simultaneous sniper trades, dead controls, three-second spawn and protection',()=>{
+test('simultaneous sniper trades, dead controls, ten-second spawn and protection',()=>{
   const {w,a,b}=duel('snipers')
   w.command(a,'I1,0,0,0,2,0');w.command(b,'I1,0,0,2000,2,0');w.step()
   assert.deepEqual(w.packet().scores,[1,1])
   assert.equal(a.hp+b.hp,0)
-  advance(w,89);w.command(a,'I2,0,0,0,2,0')
+  advance(w,299);w.command(a,'I2,0,0,0,2,0')
   assert.equal(w.packet().players[0].dead,true)
   advance(w,2)
   const s=w.packet()

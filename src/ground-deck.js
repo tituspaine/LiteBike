@@ -1,4 +1,6 @@
 import * as T from 'three'
+import {terrain} from './terrain.js'
+import {routes} from './ground-routes.js'
 const PI=Math.PI,V=T.Vector3
 const decks=[
   [0xe96d22,0x45d9f3,0xa5b4bd,0x273646,'MERIDIAN'],
@@ -27,7 +29,7 @@ function surface(){
   return tex
 }
 export function sky(scene){
-  const uniforms={mode:{value:0},clock:{value:0},studio:{value:0},grain:{value:surface()}}
+  const uniforms={mode:{value:0},clock:{value:0},studio:{value:0},low:{value:false},grain:{value:surface()}}
   const m=new T.ShaderMaterial({side:T.BackSide,depthWrite:false,uniforms,
     vertexShader:`
       varying vec3 ray;
@@ -39,6 +41,7 @@ export function sky(scene){
     fragmentShader:`
       uniform sampler2D grain;
       uniform float mode,clock,studio;
+      uniform bool low;
       varying vec3 ray;
       float star(vec2 v,float k){
         vec2 q=v*k;
@@ -51,6 +54,7 @@ export function sky(scene){
         return texture2D(grain,(i+f*f*(3.-2.*f)+.5)/512.,-4.).x;
       }
       float surface(vec2 p){
+        if(low)return .67*noise(p)+.33*noise(p*2.23);
         return .48*noise(p)+.24*noise(p*2.23)+.15*noise(p*4.78)+.08*noise(p*12.)+.05*noise(p*24.);
       }
       void main(){
@@ -60,10 +64,22 @@ export function sky(scene){
         float skyDust=surface(vec2(r.x+r.z*.7,r.y*2.-r.z*.53)*3.);
         vec3 col=vec3(.012,.025,.071)+glow*skyDust*.137;
         col+=glow*(.17+.31*skyDust)*exp(-abs(r.y)*4.);
-        col+=vec3(.83,.91,1.)*(star(uv,56.)*.77+star(uv+7.,137.)*.47);
+        col+=vec3(.83,.91,1.)*(star(uv,56.)*.77+(low?0.:star(uv+7.,137.)*.47));
+        // The galaxy band is defined on the sphere, so it also joins up
+        // when looking directly above the arena or through the longitude seam.
+        vec3 pole=normalize(vec3(.49,-.72,.57));
+        float haze=dot(r,pole)+.31*(skyDust-.5);
+        float strip=exp(-abs(haze)*15.);
+        if(strip>.012){
+          vec3 nebula=mix(vec3(.22,.38,.99),vec3(.9,.38,.58),smoothstep(-.4,.4,r.x));
+          float knots=low?skyDust:surface(vec2(r.z-r.x,r.y+r.z)*16.);
+          col+=nebula*(strip*strip+.48*strip)*(.32*knots+.166*skyDust);
+          col+=vec3(.67,.74,.95)*strip*(knots*.166+star(uv+1.87,89.));
+        }
         vec3 center=normalize(vec3(-.41,.44,-1.));
         if(r.z>0.)center=normalize(vec3(-.26,.26,1.));
         if(studio>.5)center=normalize(vec3(.085,.06,1.));
+        if(studio<.5&&mode>.5&&mode<1.5)center=normalize(vec3(.64,.48,r.z>0.?1.:-1.));
         vec3 U=normalize(cross(center,vec3(0.,1.,0.))),D=cross(U,center);
         float radius=studio>.5?.335:r.z>0.?.256:.515;
         vec2 q=vec2(dot(r,U),dot(r,D))/radius;
@@ -83,16 +99,43 @@ export function sky(scene){
             vec3 cloud=mix(tint*.54,vec3(1.,.968,.91),smoothstep(.28,.82,cover));
             vec3 ocean=mix(tint*.46,vec3(.38,.44,.41),smoothstep(.501,.545,rough));
             vec3 land=mix(ocean,cloud,mode<.5?smoothstep(.42,.72,cover):.82);
+            if(mode>.5&&mode<1.5){
+              // Ice shelves and broken glaciers, cooler at the terminator.
+              float ice=surface(a*vec2(8.,6.)+vec2(rough,cover)*1.73);
+              vec3 shelf=mix(vec3(.07,.23,.36),vec3(.71,.96,1.),smoothstep(.38,.66,ice));
+              land=mix(shelf,vec3(.88,.97,1.),smoothstep(.62,.81,cover+abs(q.y)*.27));
+            }
+            if(mode>1.5){
+              // Copper storm belts and a warm hurricane eye.
+              float storm=length((q-vec2(-.33,-.11))*vec2(.68,1.2));
+              float sweep=cos(36.*storm+rough*11.)*.12*(1.-smoothstep(.11,.24,storm));
+              vec3 gas=mix(vec3(.53,.13,.044),vec3(.98,.63,.305),smoothstep(.35,.65,cover+sweep));
+              land=mix(gas,vec3(.98,.93,.76),smoothstep(.5,.82,cover+.21*rough));
+            }
             float rim=pow(1.-n.z,3.);
             col=vec3(.025,.048,.1)+land*(.087+shine*.98);
             col+=tint*(rim*.67+pow(d,9.)*.29)+vec3(1.,.95,.88)*pow(d,80.)*(.53+.65*shine);
           }
           vec2 tilted=vec2(.96*q.x+.28*q.y,-.28*q.x+.96*q.y);
           float ring=length(tilted*vec2(1.,4.7));
-          if(ring>1.33&&ring<1.97&&(tilted.y<0.||d>=1.)){
+          if((mode<.5||mode>1.5)&&ring>1.33&&ring<1.97&&(tilted.y<0.||d>=1.)){
             float bands=.53+.34*sin(ring*94.)+.19*sin(ring*233.);
             col=mix(col,vec3(.83,.85,.9),bands*.46);
           }
+        }
+        // A smaller relay moon sits above the east-facing spawn.
+        if(studio<.5&&r.x>.5){
+          vec3 orbit=normalize(vec3(1.,.36,.115));
+          vec3 tangent=normalize(cross(vec3(0.,1.,0.),orbit));
+          vec2 cr=vec2(dot(r,tangent),dot(r,cross(orbit,tangent)))/.154;
+          float d2=length(cr);
+          if(d2<1.){
+            float h=sqrt(1.-d2*d2);
+            vec3 moonN=vec3(cr,h);
+            float ice=surface(cr*3.+7.);
+            col=(vec3(.46,.43,.46)+glow*.44)*(.46+ice)*(.15+max(0.,dot(moonN,vec3(.72,.55,.39))));
+            col+=vec3(.75,.86,1.)*pow(d2,22.)*.31;
+          }else col+=glow*exp((1.-d2)*11.)*.21;
         }
         vec3 source=normalize(vec3(.7,.33,-.91));
         float s=length(r-source);
@@ -103,11 +146,11 @@ export function sky(scene){
   const sphere=new T.Mesh(new T.SphereGeometry(6,24,12),m)
   sphere.frustumCulled=false;sphere.renderOrder=50
   scene.add(sphere)
-  return (map,t,dock)=>{uniforms.mode.value=map;uniforms.clock.value=t;uniforms.studio.value=dock?1:0}
+  return (map,t,dock,low=false)=>{uniforms.low.value=low;uniforms.mode.value=map;uniforms.clock.value=t;uniforms.studio.value=dock?1:0}
 }
 // Ground shadows are baked once from the exact collision rectangles, not
 // redrawn with an extra depth pass every frame.
-function deckPaint(plan,name){
+function deckPaint(plan,name,range,site){
   const g=canvas(1024),rnd=random(34)
   g.setTransform(16,0,0,16,512,512)
   g.fillStyle='#8c979d';g.fillRect(-32,-32,64,64)
@@ -140,6 +183,44 @@ function deckPaint(plan,name){
       g.strokeStyle='#e7e2d1';g.lineWidth=.16;g.stroke()
     }
   }
+  // Readable lane cues on the approach. A short line points to the inner
+  // breach and a second bypasses it along the shielded perimeter.
+  g.save()
+  for(let s=0;s<2;s++){
+    g.rotate(PI)
+    g.fillStyle='#f2f3da';g.textAlign='center';g.font='bold 1.2px sans-serif'
+    if(range){
+      g.fillText('BALLISTICS',0,13,8)
+      for(let j=-25;j<=25;j+=5){
+        g.fillRect(j,-2.2,.1,4.4)
+        g.fillText(Math.abs(j)+' M',j,3.1,3)
+      }
+    }else{
+      g.fillText('01   /   FAST',0,23.68,6)
+      for(const side of [-1,1]){
+        g.save();g.translate(12*side,26);g.rotate(side*.5*PI)
+        g.fillText('02   /   OUTER',0,0,8)
+        for(let k=-1;k<2;k++){
+          const y=-2+k*.48
+          g.strokeStyle='#e7eee4';g.lineWidth=.22
+          g.beginPath();g.moveTo(-1,y);g.lineTo(0,y-.35);g.lineTo(1,y);g.stroke()
+        }
+        g.restore()
+      }
+    }
+  }
+  g.restore()
+  if(site){
+    for(const b of [...site.ramps,...site.decks]){
+      const x=b.x-b.w/2,z=b.z-b.d/2
+      g.fillStyle='#04122768'
+      g.fillRect(x-.06,z+.02,b.w,b.d)
+      for(let j=0;j<5;j++){
+        g.fillStyle='#03162c19'
+        g.fillRect(x-.14*j,z+.11*j,b.w+.13*j,b.d+.055*j)
+      }
+    }
+  }
   for(const [x,z,w,d,h,type] of plan){
     if(type!=='solid')continue
     g.fillStyle='#1326448c'
@@ -155,9 +236,50 @@ function deckPaint(plan,name){
   const tex=new T.CanvasTexture(g.canvas)
   tex.flipY=false;tex.anisotropy=4;return tex
 }
-function deck(plan,name){
+function asteroids(group,map){
+  const rnd=random(4187+map),stone=new T.IcosahedronGeometry(1,1)
+  const vertices=stone.attributes.position,v=new V()
+  for(let i=0;i<vertices.count;i++){
+    v.fromBufferAttribute(vertices,i)
+    const radius=.82+.16*Math.cos(5*v.x+4*v.z)+.13*Math.sin(v.z*7.1+v.y*4.8)
+    vertices.setXYZ(i,v.x*radius,v.y*radius,v.z*radius)
+  }
+  stone.computeVertexNormals()
+  const material=new T.ShaderMaterial({
+    vertexShader:`
+      varying vec3 rock;
+      void main(){
+        vec4 at=instanceMatrix*vec4(position,1.);
+        vec3 n=normalize(mat3(instanceMatrix)*normal);
+        float light=dot(n,vec3(.62,.58,-.53));
+        float rim=pow(max(0.,1.-abs(dot(n,normalize(cameraPosition-at.xyz)))),3.);
+        rock=instanceColor*(.24+max(0.,light)*.71)+vec3(.075,.095,.14)*rim;
+        gl_Position=projectionMatrix*viewMatrix*at;
+      }`,
+    fragmentShader:`
+      varying vec3 rock;
+      void main(){gl_FragColor=vec4(rock,1.);}`
+  })
+  const field=new T.InstancedMesh(stone,material,164),pose=new T.Object3D(),tint=new T.Color()
+  for(let j=0;j<164;j++){
+    const a=rnd()*2*PI,orbit=109+rnd()*123
+    const lon=map===1?-.37:.23
+    const elevation=(.33+lon*Math.sin(a+.39)+(rnd()-.5)*.22)
+    const r=(.004+Math.pow(rnd(),4)*.034)*orbit
+    pose.position.set(orbit*Math.cos(a),Math.max(16,elevation*orbit),orbit*Math.sin(a))
+    pose.scale.set(r,r*(.49+rnd()*.78),r*(.74+rnd()*.42))
+    pose.rotation.set(a,rnd()*PI,rnd()*PI)
+    pose.updateMatrix()
+    field.setMatrixAt(j,pose.matrix)
+    tint.set(map===2?0xdf9966:map===1?0xa5d7f8:0x9795a1).convertLinearToSRGB().multiplyScalar(.31+.48*rnd())
+    field.setColorAt(j,tint)
+  }
+  group.add(field)
+  return low=>{field.count=low?32:164}
+}
+function deck(plan,name,range,site){
   return new T.Mesh(new T.PlaneGeometry(64,64).rotateX(-PI/2),new T.ShaderMaterial({
-    uniforms:{stamp:{value:deckPaint(plan,name)},grain:{value:surface()}},
+    uniforms:{stamp:{value:deckPaint(plan,name,range,site)},grain:{value:surface()}},
     vertexShader:`
       varying vec3 p;
       void main(){p=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
@@ -167,11 +289,20 @@ function deck(plan,name){
       void main(){
         vec3 eye=normalize(cameraPosition-p);
         vec3 c=texture2D(stamp,p.xz/64.+.5).rgb;
-        float n=texture2D(grain,p.xz*.28).x;
-        float grime=texture2D(grain,p.xz*.012).r;
+        vec3 wear=texture2D(grain,p.xz*.213).rgb;
+        vec3 rough=texture2D(grain,p.xz*.014).rgb;
+        float n=wear.x;
+        float grime=rough.r;
+        vec2 plate=fract(p.xz*.25);
+        float lip=min(min(plate.x,plate.y),1.-max(plate.x,plate.y));
+        float seam=1.-smoothstep(.0,.033,lip);
+        vec2 smudge=p.xz*vec2(.042,.004);
+        float streak=texture2D(grain,smudge).b;
+        float track=smoothstep(.51,.88,.62*streak+.38*rough.z);
         float spec=pow(max(0.,dot(eye,normalize(vec3(-.7,.36,.91)))),27.);
         float edge=pow(1.-eye.y,4.);
-        c=c*(.71+.24*n+.13*grime)+spec*vec3(.65,.46,.26)*(.52+.44*grime);
+        c=c*(.75+.19*n+.15*grime-.11*seam-.22*track)+spec*vec3(.56,.43,.28)*(.31+.69*grime);
+        c+=vec3(.137,.184,.232)*track*edge;
         c+=vec3(.057,.09,.12)*edge;
         gl_FragColor=vec4(c,1.);
       }`}))
@@ -197,13 +328,22 @@ function hullMaterial(){
         vec2 uv=vec2(p.x+p.z,p.y+p.z*abs(n.y));
         vec2 cell=fract(uv*vec2(.54,.84));
         vec2 rim=abs(cell-.5);
-        float dust=texture2D(grain,uv*.113).r;
-        float scuff=texture2D(grain,uv*.009).r;
+        vec3 flecks=texture2D(grain,uv*.113).rgb;
+        vec3 broad=texture2D(grain,uv*.009).rgb;
+        float dust=flecks.r;
+        float scuff=broad.r;
+        vec2 panel=abs(mix(local.xy,vec2(local.z,local.y),abs(n.x)));
+        panel.y=mix(panel.y,abs(local.z),abs(n.y));
+        float wear=smoothstep(.47,.502,max(panel.x,panel.y));
+        float runoff=texture2D(grain,uv*vec2(.026,.002)).g;
+        float stain=smoothstep(.56,.93,runoff*.61+broad.b*.39);
         float trim=(1.-smoothstep(.48,.495,max(rim.x,rim.y)));
         float spec=pow(max(0.,dot(dir,reflect(-light,n))),22.);
         float edge=pow(1.-abs(dot(dir,n)),4.);
         float sun=max(0.,dot(n,light));
-        vec3 col=base*(vec3(.47,.56,.68)+vec3(1.25,1.09,.88)*sun)*(.83+.09*trim+.14*dust+.14*scuff);
+        vec3 col=base*(vec3(.47,.56,.68)+vec3(1.07,.96,.78)*sun)*(.87+.085*trim+.113*dust+.104*scuff);
+        col=mix(col,vec3(.38,.32,.29),stain*.28);
+        col+=vec3(.052,.059,.072)*wear*flecks.g;
         col+=vec3(.12,.15,.21)*(edge+.23*scuff);
         col+=vec3(.71,.55,.36)*spec;
         col*=.57+.43*smoothstep(0.,.77,p.y);
@@ -211,7 +351,7 @@ function hullMaterial(){
         gl_FragColor=vec4(mix(col,vec3(.26,.39,.56),smoothstep(18.,129.,length(view))*.86),1.);
       }`})
 }
-export function orbital(plan,map){
+export function orbital(plan,map,range=false,elevated=false){
   const group=new T.Group(),parts=[],moving=[]
   const [accent,glow,alloy,steel,name]=decks[map]||decks[0]
   const black=0x111924,paper=0xebeeef,rnd=random(7+map)
@@ -227,7 +367,10 @@ export function orbital(plan,map){
     else rgb.set(c).convertLinearToSRGB()
     tints.push(rgb.clone())
   }
-  group.add(deck(plan,name))
+  const site=elevated?terrain(map):null
+  const belt=asteroids(group,map)
+  group.add(deck(plan,range?'RANGE':name,range,site))
+  if(site)routes(group,site,plan,box,accent,glow)
   function sector(x,z,w,d,h,i,type){
     const panel=type==='panel',glass=type==='glass'
     const long=w>d
@@ -245,7 +388,7 @@ export function orbital(plan,map){
         box(X,h*.22,Z,.396,.34,.396,accent)
         box(X,h-.56,Z,.407,.14,.407,glow)
       }
-      if(h>4){
+      if(h>4&&!site){
         box(x,h+.17,z,w*.72,.34,d*.72,black)
         for(let j=0;j<6;j++)box(x+w*(j-2.5)*.09,h+.42,z,.12,.25,d*.53,steel)
         box(x+.5,h+1.01,z,.086,2.15,.086,steel)
@@ -300,6 +443,64 @@ export function orbital(plan,map){
     if(low)moving.push({i,min,max:forms.length,hidden:false})
   }
   plan.forEach(([x,z,w,d,h,type],i)=>sector(x,z,w,d,h,i,type))
+  // A silhouette unique to each sector hangs above midfield. Everything is
+  // overhead or outside the map, leaving the collision and sight lines intact.
+  if(map===0){
+    // Twin shipyard cranes, striped hoist rails, suspended tug and cargo cage.
+    for(const side of [-1,1]){
+      box(0,9.4,side*9,37,.55,1.14,steel)
+      box(0,10.93,side*9,36,.52,1.27,accent)
+      box(0,9.06,side*9,34,.088,.29,glow)
+      for(let j=-8;j<=8;j++)box(2*j,10.19,side*9,.31,2.41,.83,alloy,0,j%2?.93:-.93)
+      for(const sign of [-1,1]){
+        if(!site)box(sign*17,7.65,side*9,1.2,4.3,1.93,steel)
+        box(sign*17,10,side*9,1.7,.38,2.34,-1)
+        box(sign*1.59,8.15,side*9,.045,3.26,.045,alloy)
+        box(sign*1.68,6,side*9,.18,1.82,2.96,accent)
+      }
+      box(0,6,side*9,4.5,1.64,2.72,black)
+      box(0,6,side*9,4.49,1.27,2.8,alloy)
+      box(0,5.14,side*9,3.7,.086,2.7,glow)
+    }
+  }else if(map===1){
+    // A cold blue microwave array at the center and two thermal sail banks.
+    for(const side of [-1,1]){
+      box(0,9.25,side*8,38,.36,.42,black)
+      box(0,9.21,side*8,38,.114,.49,glow)
+      for(const sign of [-1,1]){
+        if(!site)box(13*sign,6.75,side*8,.55,4.58,.55,steel)
+        for(let i=0;i<7;i++){
+          const x=sign*(8.3+i*1.47)
+          box(x,12,side*8,1.39,5.16,.22,0x294168)
+          for(let j=0;j<3;j++)box(x,10.34+j*1.6,side*8,1.24,.078,.264,glow)
+        }
+      }
+    }
+    for(let i=0;i<18;i++){
+      const a=i*PI/9
+      const sn=Math.sin(a),cs=Math.cos(a)
+      box(5*sn,7.7,5*cs,1.63,.26,.76,alloy,a)
+      box(4.95*sn,7.47,4.95*cs,1.49,.154,.46,glow,a)
+      box(3*sn,8.5,3*cs,.2,.33,3.8,steel,a)
+    }
+    box(0,7.15,0,2.2,3.1,2.2,steel)
+    box(0,5.8,0,2.3,.62,2.3,glow)
+  }else{
+    // A radiant reactor crown suspended from the original four cooling fins.
+    for(const side of [-1,1])for(const sign of [-1,1]){
+      if(!site)box(9*sign,7.69,side*11,.82,3.25,1.23,steel)
+      const lift=site?2.1:0
+      box(sign*4.5,8.84+lift,side*5.5,1.17,1.26,14.72,black,.686*side*sign)
+      box(sign*4.5,8.16+lift,side*5.5,.35,.14,14.72,-1,.686*side*sign)
+    }
+    for(let i=0;i<24;i++){
+      const a=i*PI/12,cs=Math.cos(a),sn=Math.sin(a)
+      box(4*sn,6.71,4*cs,.91,3.42,.95,i%3?steel:accent,a)
+      box(4*sn,5.26,4*cs,.93,.59,1.01,-1,a)
+      box(2.83*sn,6.1,2.83*cs,.64,3,.44,-1,a)
+      box(2.83*sn,4.69,2.83*cs,.75,.53,.56,black,a)
+    }
+  }
   // Shoulder-height retaining rails keep the central sightlines open.
   for(let i=0;i<4;i++){
     const a=i*PI/2,cs=Math.cos(a),sn=Math.sin(a)
@@ -329,7 +530,13 @@ export function orbital(plan,map){
     wall(0,10.74,40,41,.77,1.25,black)
     wall(0,11.93,40,41,.34,1.33,alloy)
     for(let k=-9;k<10;k++)wall(k*2,11.39,40,.16,2,1,accent,k%2?.97:-.97)
-    // Outlying orbital modules and arrays.
+  }
+  const reducedCount=forms.length
+  // Consolidate just the distant modules at the end of the same instance
+  // buffer. On slow devices cull this range, preserving all gameplay cover.
+  for(let i=0;i<4;i++){
+    const a=i*PI/2,cs=Math.cos(a),sn=Math.sin(a)
+    const wall=(u,y,v,w,h,d,c)=>box(u*cs+v*sn,y,v*cs-u*sn,w,h,d,c,a)
     for(let j=0;j<23;j++){
       const x=rnd()*158-79,h=2+rnd()**3*25,z=71+27*rnd()
       wall(x,h*.5-3,z,4+rnd()*10,h+6,7,steel)
@@ -352,6 +559,8 @@ export function orbital(plan,map){
   beacon.position.y=.61;band.add(beacon)
   const gone=new T.Matrix4().makeScale(0,0,0)
   return {group,update(f,t){
+    belt(f.lowDetail)
+    hull.count=f.lowDetail?reducedCount:forms.length
     for(const {i,pane} of parts)pane.visible=!f.broken?.includes(i)
     for(const p of moving){
       const hide=!!f.broken?.includes(p.i)

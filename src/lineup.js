@@ -103,7 +103,7 @@ export function pregameUI({teamNames,bikes,motor}){
       while(j<riders.length&&riders[j].id!==p.id)j++
       const old=riders[j]
       if(!old||old.name!==p.name||old.model!==p.model||old.color!==p.color||
-        old.weapon!==p.weapon||old.bot!==p.bot||old.lastKos!==p.lastKos||old.lastWins!==p.lastWins)changed=true
+        old.weapon!==p.weapon||old.bot!==p.bot||old.skill!==p.skill||old.lastKos!==p.lastKos||old.lastWins!==p.lastWins)changed=true
       else riders[j]=p
     }
     if(!changed&&n===riders.length)return false
@@ -177,6 +177,7 @@ export function pregameUI({teamNames,bikes,motor}){
           const label=el('div','badge')
           label.append(el('strong','',(p.id===m.id?'YOU · ':'')+p.name))
           if(history)label.append(el('small','',(p.lastKos||0)+' KO   /   '+(p.lastWins||0)+(p.lastWins===1?' WIN':' WINS')))
+          else if(p.skill)label.append(el('small','',p.skill.toUpperCase()+' AI'))
           if(!display.renderer){
             const picture=el('canvas','still')
             display.portrait(picture,p);card.append(picture)
@@ -187,13 +188,15 @@ export function pregameUI({teamNames,bikes,motor}){
       }else{
         $('introTitle').textContent=''
         $('introNote').textContent=MAPS[f.map].name.toUpperCase()+'   /   FIRST TO '+(m.team?TEAM_TARGET+' TEAM KOs':SOLO_TARGET+' KOs')
-        $('introKicker').textContent='READY'
+        $('introKicker').textContent=g.repeat?'REMATCH':'READY'
       }
     }
     if(vote){
       if(display.renderer&&t>.23){
-        if(render!==display.renderer){render=display.renderer;tunnel=arenaIntro(render,display.scene?.environment)}
-        else tunnel.prepare(m.team?3:5)
+        if(!g.repeat){
+          if(render!==display.renderer){render=display.renderer;tunnel=arenaIntro(render,display.scene?.environment)}
+          else tunnel.prepare(m.team?3:5)
+        }
         if(!warmed&&t>1.25){warmed=true;display.prep?.(f,performance.now()*.001)}
       }
       const chosen=g.votes[m.id]

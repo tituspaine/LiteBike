@@ -4,7 +4,7 @@ import { MAPS } from './prematch.js'
 import { TEAM_MODES } from './sim.js'
 
 // A lobby holds only an ephemeral socket and pilot numbers. The private
-// launch ticket is used once, and never appears in a shared link or chat.
+// launch ticket stays in this tab and never appears in a shared link or chat.
 export function staging({profile,modes,names,current,launch,invite,share,notify}){
   const modal=document.createElement('dialog')
   modal.id='staging'
@@ -20,7 +20,7 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
     <div class="pt-config">
       <div class="pt-kind" role="group" aria-label="Room type">
         <button data-kind="private">Private room</button>
-        <button data-kind="clan">Clan scrim</button>
+        <button data-kind="clan">Clan series</button>
       </div>
       <div class="pt-options">
         <label>MODE<select class="pt-mode"></select></label>
@@ -77,7 +77,11 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
     el('ol').append(row)
     return row.children
   })
-  modes.forEach((m,i)=>mode.add(new Option(isGround(m)?'Space War · '+names[i].replace(' 3v3',''):names[i],m)))
+  modes.forEach((m,i)=>{
+    if(m==='range')return
+    const title=m==='relay'?'Relay':isGround(m)?'Space War · '+names[i].replace(' 3v3',''):names[i]
+    mode.add(new Option(title,m))
+  })
   for(const r of ['Any','Bronze','Silver','Gold','Platinum','Apex'])rank.add(new Option(r,r))
   let socket=null, state=null, code='',kind='private',side=0, timer, pulse, pending=false
   const valid=/^[a-f0-9]{32}$/
@@ -112,6 +116,10 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
     stage.options[0].text=space?'Random sector':'Player vote'
     for(const m of MAPS)stage.options[m.id+1].text=space?sites[m.id]:m.name
     const clan=kind==='clan'
+    for(const option of mode.options)option.disabled=clan&&!TEAM_MODES.includes(option.value)
+    if(clan)stage.options[0].text='Random opener'
+    el('.pt-join p').textContent=clan?'Challenge a clan to a best-of-three series. Choose the opener, then the other side picks first. The first connected player on each side is captain.':'Share an invitation after creating a room. AI fills open seats. Choose 1v1, 2v2 or 3v3 for team play.'
+    el('.pt-policy').textContent='Anyone with the link can join. '+(mode.value==='easy'?'Easy always uses novice bots.':'Rank sets bot difficulty. Any adapts to your group.')
     const team=teamMode(),total=Number(capacity.value)
     const counts=[0,0,0]
     for(const p of players)counts[p.side]++
@@ -130,7 +138,7 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
     el('.pt-grid').hidden=!live
     el('.pt-close span').hidden=!live
     el('.pt-close').setAttribute('aria-label',live?'Leave room':'Close lobby')
-    el('#stageTitle').textContent=live?(clan?'Clan scrim':'Private room'):'Match lobby'
+    el('#stageTitle').textContent=live?(clan?'Clan series':'Private room'):'Match lobby'
     el('.pt-count').textContent=live?(host?'HOST':'GUEST')+'  /  '+players.length+' OF '+total:''
     for(const b of modal.querySelectorAll('[data-kind]')){
       b.setAttribute('aria-pressed',String(b.dataset.kind===kind))
@@ -145,11 +153,11 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
     if(!live){
       action.textContent=pending?'CONNECTING…':'CREATE ROOM'
       action.disabled=pending
-      message(pending?'Connecting to the grid…':clan?'Plan a team match and invite your clan.':'Host a race or join with a link.')
+      message(pending?'Connecting to the grid…':clan?'Best of three · Alternating map picks.':'Host a race or join with a link.')
       return
     }
     const waiting=players.filter(p=>p.id!==state.host&&!p.ready).length
-    el('.pt-grid .pt-caption span').textContent=(total-players.length)+' AI'
+    el('.pt-grid .pt-caption span').textContent=players.length+' LIVE  /  '+(total-players.length)+' AI'
     const occupied=[0,0,0]
     for(const p of players)occupied[p.team]++
     seats.forEach(([idx,alias,tag,ready,assignment],i)=>{
@@ -180,10 +188,10 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
     })
     el('.pt-clan').hidden=!profile.clan
     for(const b of modal.querySelectorAll('.pt-invites button'))b.disabled=pending||players.length===total
-    action.textContent=host?(players.length===1?'START WITH AI':'START MATCH'):(me?.ready?'CANCEL READY':'READY UP')
+    action.textContent=host?(clan?'START SERIES':players.length===1?'START WITH AI':'START MATCH'):(me?.ready?'CANCEL READY':'READY UP')
     action.disabled=pending||host&&waiting>0
     message(host?(waiting?'Waiting for '+waiting+(waiting===1?' rider.':' riders.'):players.length===total?'Full grid. Everyone is ready.':'All riders ready. Open seats go to AI.'):
-      (me?.ready?'Ready. Waiting for the host.':'Confirm when you’re ready to race.'))
+      (me?.ready?'Ready. Waiting for the host.':'Confirm when you’re ready to play.'))
   }
   function failed(text){
     stop()
@@ -246,7 +254,7 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
   }
   function open(value){
     stop()
-    mode.value=modes.includes(current())?current():'multiplayer'
+    mode.value=current()==='range'?'outpost':modes.includes(current())?current():'multiplayer'
     kind='private';rank.value='Any';stage.value='vote';capacity.value=6
     side=profile.warSide===1||profile.warSide===2?profile.warSide:0
     el('input').value=''
@@ -267,7 +275,7 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
   }
   for(const b of modal.querySelectorAll('[data-kind]'))b.onclick=()=>{
     kind=b.dataset.kind
-    if(kind==='clan'&&!teamMode())mode.value='war'
+    if(kind==='clan'&&!teamMode())mode.value=isGround(mode.value)?'outpost':'war'
     render()
   }
   for(const b of modal.querySelectorAll('[data-side]'))b.onclick=()=>{

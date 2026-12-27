@@ -1,4 +1,6 @@
 import {Ground,isGround} from './ground.js'
+import {balanceSkills} from './sparring.js'
+import {Afterplay} from './afterplay.js'
 import {Party} from './party.js'
 import {Relay} from './relay.js'
 import { World, modeOf, MODES, CAPACITY, HEAT, MIN_SIZE } from './sim.js'
@@ -12,6 +14,8 @@ export class Arena {
   }
   async fetch(request) {
     const url=new URL(request.url)
+    if(url.searchParams.get('mode')==='range'&&['/play','/party','/status'].includes(url.pathname))
+      return new Response('Local practice only',{status:400})
     if(url.pathname==='/chat'){
       this.relay??=new Relay()
       return this.relay.join(url.searchParams.get('channel')!=='world' && url.searchParams.has('channel'))
@@ -32,12 +36,13 @@ export class Arena {
     }
     if (url.pathname!=='/play' || request.method!=='GET' || request.headers.get('Upgrade')?.toLowerCase()!=='websocket')
       return new Response('WebSocket required',{status:426})
+    if(mode==='relay')return new Response('Relay requires a room invitation',{status:403})
     const key=url.searchParams.get('room')
     let room=key ? this.rooms.get(key) : null
     if (!key) {
       // All joins run synchronously before yielding to another request.
       for (const candidate of this.rooms.values()) {
-        if (candidate.clients.size<CAPACITY && (!room || candidate.clients.size>room.clients.size)) room=candidate
+        if (!candidate.afterplay.locked && candidate.clients.size<CAPACITY && (!room || candidate.clients.size>room.clients.size)) room=candidate
       }
     }
     if (!key && !room && this.rooms.size<54) {
@@ -59,6 +64,7 @@ export class Arena {
 export class Room {
   constructor(code='',empty=()=>{},options={}) {
     this.options=options
+    this.afterplay=new Afterplay(options)
     this.code=code
     this.empty=empty
     this.world = null
@@ -67,7 +73,26 @@ export class Room {
     this.timer = null
     this.due = 0
   }
-  join(url,mode) {
+  // A disconnected guest retains the same position, HP, score, paint,
+  // ammo and respawn clock. Only control of the seat changes.
+  substitute(p,bot){
+    const w=this.world
+    p.bot=bot;p.reserved=bot;p.nextThink=0
+    p.ack=0;delete p.skill
+    if(w.ground){
+      p.held=p.swap=p.jump=p.slidePressed=p.load=false;p.tap=null
+      p.mx=p.mz=p.sprintUntil=0;p.lastInput=-Infinity
+    }else{
+      w.humans+=bot?-1:1
+      p.queue.length=0;p.steerSeq=p.fireSeq=p.steer=0
+      p.heading=p.aim=p.nextAim=null
+      w.updateSeat(p)
+    }
+    if(bot)p.skill='novice'
+    balanceSkills(w)
+  }
+  join(url,mode,seat=null) {
+    clearTimeout(this.expire)
     const [client,socket] = Object.values(new WebSocketPair())
     socket.accept()
     const response = new Response(null,{status:101,webSocket:client})
@@ -80,10 +105,15 @@ export class Room {
     }
     // Never accept a name or profile from the request. The only identity is
     // a short-lived number assigned by this running arena.
-    const p = this.world.addHuman(null,url.searchParams.get('color'),url.searchParams.get('model'),url.searchParams.get('kit'),url.searchParams.get('side'),url.searchParams.get('weapon'),url.searchParams.get('tuning'))
+    const reserved=seat?.pilot
+    let p
+    if(reserved?.reserved&&this.world.riders.get(reserved.id)===reserved){
+      p=reserved;this.substitute(p,false)
+    }else p = this.world.addHuman(null,url.searchParams.get('color'),url.searchParams.get('model'),url.searchParams.get('kit'),url.searchParams.get('side'),url.searchParams.get('weapon'),url.searchParams.get('tuning'),url.searchParams.get('band'))
     if(!p){socket.close(4001,'Full');return response}
     const now = Date.now()
-    const state = {p,seen:now,tokens:20,refill:now,initial:true,sentAck:0,lastPing:0,signalAt:now,signalBudget:10}
+    if(seat)seat.pilot=p
+    const state = {p,seat,seen:now,tokens:20,refill:now,initial:true,sentAck:0,lastPing:0,signalAt:now,signalBudget:10}
     this.clients.set(socket,state)
     this.peers.set(p.id,socket)
     socket.addEventListener('message',e=>this.onMessage(socket,state,e.data))
@@ -140,6 +170,10 @@ export class Room {
       try { ws.send('!') } catch { this.leave(ws) }
       return
     }
+    if (/^Y(?:[RKX012]|D[0-3])$/.test(data)) {
+      this.afterplay.request(this.world,state.p,data)
+      return
+    }
     if (this.world.ground) {
       if (!this.world.command(state.p,data)) this.leave(ws,4002,'Invalid input')
       return
@@ -171,8 +205,18 @@ export class Room {
     const state = this.clients.get(ws)
     if (!state) return
     this.clients.delete(ws)
+    if(this.clients.size<2)this.afterplay.locked=false
     this.peers.delete(state.p.id)
     try { ws.close(code,reason) } catch {}
+    if(state.seat){
+      this.substitute(state.p,true)
+      if(!this.clients.size){
+        clearTimeout(this.timer);this.timer=null
+        // Pause, with no simulation work, during a complete short drop.
+        this.expire=setTimeout(()=>{this.world=null;this.empty()},30000)
+      }
+      return
+    }
     if (!this.clients.size) {
       clearTimeout(this.timer)
       this.timer = this.world = null
@@ -188,7 +232,9 @@ export class Room {
     // Catch up short scheduler stalls without an unlimited time-debt loop.
     let steps = 0, flush = false
     do {
+      this.afterplay.before(this.world,this.clients)
       this.world.step()
+      this.afterplay.begin(this.world)
       this.due += 1000/this.hz
       if (this.world.tick % this.interval === 0) flush=true
     } while (this.due <= now && ++steps < Math.ceil(.36*this.hz))
@@ -203,7 +249,7 @@ export class Room {
         this.phase=w.phase
         this.broadcast(now)
       }
-      if(this.world)this.timer=setTimeout(()=>this.run(),Math.max(1,Math.round(this.due-Date.now())))
+      if(this.world&&this.clients.size)this.timer=setTimeout(()=>this.run(),Math.max(1,Math.round(this.due-Date.now())))
       return
     }
     if (!flush && (w.changes.events.length || w.changes.clears.length || this.round!==w.round || this.end!==w.roundEnd)) flush=true
@@ -211,12 +257,14 @@ export class Room {
       if (c.initial || c.sentAck!==c.p.ack || c.sentSteer!==c.p.steerSeq || c.sentFire!==c.p.fireSeq) {flush=true;break}
     }
     if (flush) this.broadcast(now)
-    if (this.world) this.timer=setTimeout(()=>this.run(),Math.max(1,Math.round(this.due-Date.now())))
+    if (this.world&&this.clients.size) this.timer=setTimeout(()=>this.run(),Math.max(1,Math.round(this.due-Date.now())))
   }
   broadcast(now) {
     this.round=this.world.round
     this.end=this.world.roundEnd
     const shared=this.world.packet()
+    const afterplay=this.afterplay.packet(this.world)
+    if(afterplay)shared.afterplay=afterplay
     const delta = JSON.stringify(shared)
     // Defer removals so all sockets see a consistent snapshot, including
     // clients whose first full-state frame coincides with a disconnect.
@@ -224,7 +272,7 @@ export class Room {
     for (const [ws,c] of this.clients) {
       if (now-c.seen>20000 || ws.bufferedAmount > 262144 || ws.readyState!==1) { dropped.push(ws); continue }
       try {
-        ws.send(c.initial ? JSON.stringify({...(this.world.ground?shared:this.world.packet(c.p.id)),id:c.p.id,room:this.code}) : delta)
+        ws.send(c.initial ? JSON.stringify({...(this.world.ground?shared:this.world.packet(c.p.id)),afterplay,id:c.p.id,room:this.code}) : delta)
         c.initial = false
         c.sentAck = c.p.ack
         c.sentSteer=c.p.steerSeq

@@ -1,4 +1,5 @@
 import {Ground,isGround} from './ground.js'
+import {skillBand} from './sparring.js'
 import {GroundView} from './ground-view.js'
 import { gun,choice,BLOCK_TIME,BLOCK_RECHARGE } from './combat.js'
 import { World, byScore, modeOf, MODES, HEAT, MIN_SIZE, cleanColor, cleanName, cleanStyle, cleanModel, cleanSide, tune, tier, byRating } from './sim.js'
@@ -49,6 +50,7 @@ export class View {
     return Math.max(this.clock,Math.min(next+correction,this.tick+.35*this.hz))
   }
   apply(d,t) {
+    this.afterplay=d.afterplay||null
     if (d.id) {
       this.id=d.id
       this.room=d.room||null
@@ -96,8 +98,9 @@ export class View {
     this.duelEnd = d.duelEnd || 0
     this.objective = d.objective || null
     let rerank=!!(d.add.length || d.remove.length)
-    for (const [id,name,color,bot,model=0,kit=0,team=0,weapon=0,tuning=0] of d.add) {
-      this.rows.set(id,{id,name,alias:name,color,model,kit,team,weapon,tuning,stats:tune(this.mode,model),bot:!!bot,kos:0,deaths:0,rank:0})
+    for (const [id,name,color,bot,model=0,kit=0,team=0,weapon=0,tuning=0,skill] of d.add) {
+      if(this.rows.get(id)?.bot===false)this.humans--
+      this.rows.set(id,{id,name,alias:name,color,model,kit,team,weapon,tuning,skill,stats:tune(this.mode,model),bot:!!bot,kos:0,deaths:0,rank:0})
       if (!bot) this.humans++
     }
     for (const id of d.remove) {
@@ -301,7 +304,7 @@ export class View {
     }
     const events = this.events
     this.events = []
-    return {mode:this.mode,speed:this.hz,me,players:this.players,leaderboard:this.leaderboard,trails:this.trails,blocks:this.blocks,
+    return {mode:this.mode,afterplay:this.afterplay,speed:this.hz,me,players:this.players,leaderboard:this.leaderboard,trails:this.trails,blocks:this.blocks,
       objective:this.objective || null,rival:this.rows.get(me?.rivalId) || null,duelRemaining:Math.max(0,((this.duelEnd||0)-clock)/this.hz),
       round:this.round,roundWins:this.roundWins,teamKills:this.teamKills,matchScores:this.matchScores,matchKills:this.matchKills,
       result:this.result,restart:Math.max(0,(this.restartAt-clock)/this.hz),room:this.room,
@@ -313,12 +316,13 @@ export class View {
 }
 
 export class Game {
-  constructor({name='',color=0,offline=false,mode,model=0,kit=0,side=0,weapon=0,tuning=0,room='',party='',ticket=''}={}) {
+  constructor({name='',color=0,offline=false,mode,model=0,kit=0,side=0,weapon=0,tuning=0,room='',party='',ticket='',skillRating=1000}={}) {
     this.mode=modeOf(mode)
     this.ground=isGround(this.mode)
     this.hz=this.ground?30:MODES[this.mode].hz
     this.name=cleanName(name)
     this.color=cleanColor(color)
+    this.botBand=skillBand(skillRating)
     this.model=cleanModel(model)
     this.kit=cleanStyle(kit)
     this.side=cleanSide(side)
@@ -334,7 +338,7 @@ export class Game {
     this.lastBoost=-Infinity
     this.retries=0
     this.closed=false
-    if (offline || typeof location==='undefined' || !/^https?:$/.test(location.protocol)) this.practice()
+    if (offline || this.mode==='range' || typeof location==='undefined' || !/^https?:$/.test(location.protocol)) this.practice()
     else this.connect()
   }
   practice(status='practice') {
@@ -343,7 +347,7 @@ export class Game {
     if (this.local) return
     const w = this.ground?new Ground(this.mode):new World(this.mode,{pregame:true})
     w.populate()
-    const p = w.addHuman(this.name,this.color,this.model,this.kit,this.side,this.weapon,this.tuning)
+    const p = w.addHuman(this.name,this.color,this.model,this.kit,this.side,this.weapon,this.tuning,this.botBand)
     w.packet()
     this.local=w; this.localP=p
     this.localClock=now()
@@ -359,6 +363,7 @@ export class Game {
       url.searchParams.set('mode',this.mode)
       url.searchParams.set('model',this.model)
       url.searchParams.set('kit',this.kit)
+      if(this.botBand)url.searchParams.set('band',this.botBand)
       if (this.side) url.searchParams.set('side',this.side)
       if (this.weapon) url.searchParams.set('weapon',this.weapon)
       if (this.tuning) url.searchParams.set('tuning',this.tuning)
@@ -375,10 +380,12 @@ export class Game {
       try { ws.close() } catch {}
       if (this.closed) return
       if (code===4004) {
+        if(this.party){this.status='unavailable';return}
         this.room=''
-        if(this.party||!this.retries){this.practice('unavailable');return}
+        if(!this.retries){this.practice('unavailable');return}
         this.retry();return
       }
+      if(this.party){this.retry();return}
       if (code===4001) { this.practice('full'); this.timer=setTimeout(()=>this.connect(),18000); return }
       this.retry()
     }
@@ -421,6 +428,12 @@ export class Game {
   retry() {
     if (this.closed) return
     this.retries++
+    if(this.party){
+      if(this.retries>14){this.status='unavailable';return}
+      this.status='reconnecting'
+      this.timer=setTimeout(()=>this.connect(),Math.min(3200,450*this.retries)+Math.random()*250)
+      return
+    }
     if (this.status==='live' && this.retries===1) this.status='reconnecting'
     else this.practice()
     const delay = Math.min(25000,700*2**Math.min(6,this.retries-1)) + Math.random()*600
@@ -456,10 +469,10 @@ export class Game {
     }
     return true
   }
-  groundInput(fire=0,reload=0,swap=0){
+  groundInput(fire=0,reload=0,swap=0,action=0){
     if(!this.ground||this.closed||!this.view.id)return
     const v=this.view.stick
-    const msg='I'+[this.seq=this.seq%999999+1,Math.round(100*v.x),Math.round(100*v.z),Math.round(wrap(v.dir)*1000)%4000,fire,reload,swap,Math.max(-900,Math.min(900,Math.round(v.pitch*1000)))].join(',')
+    const msg='I'+[this.seq=this.seq%999999+1,Math.round(100*v.x),Math.round(100*v.z),Math.round(wrap(v.dir)*1000)%4000,fire,reload,swap,Math.max(-900,Math.min(900,Math.round(v.pitch*1000)))].join(',')+(action?','+action:'')
     if(this.local)this.local.command(this.localP,msg)
     else if(this.ws?.readyState===1&&this.ws.bufferedAmount<32768)this.ws.send(msg)
   }

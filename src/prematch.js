@@ -51,15 +51,16 @@ export function beginMatch(w){
     if(w.fixedMap!==null)setMap(w,w.fixedMap)
     return
   }
+  const repeat=w.result?.phase==='podium'
   const vote=w.fixedMap===null
   const first=vote?Math.floor(Math.random()*MAPS.length):w.fixedMap
   const second=(first+1+Math.floor(Math.random()*(MAPS.length-1)))%MAPS.length
   const pause=vote?VOTE_SECONDS:0
-  w.startAt=w.tick+(pause+INTRO_SECONDS*2+COUNTDOWN_SECONDS)*w.hz
+  w.startAt=w.tick+(pause+(repeat?0:INTRO_SECONDS*2)+COUNTDOWN_SECONDS)*w.hz
   w.roundEnd+=w.startAt-w.tick
   w.pregame={
-    phase:vote?'vote':'opponents',choices:vote?[first,second]:[first],
-    until:w.tick+Math.round((pause || INTRO_SECONDS)*w.hz),votes:{}
+    phase:vote?'vote':repeat?'countdown':'opponents',choices:vote?[first,second]:[first],repeat,
+    until:repeat&&!vote?w.startAt:w.tick+Math.round((pause || INTRO_SECONDS)*w.hz),votes:{}
   }
   // Capture the completed match before scores reset. The stats belong to
   // current rider IDs, never to the seats replacing them on disconnect.
@@ -114,8 +115,8 @@ export function stepPregame(w){
     const [a,b]=g.choices,counts=tally(g)
     const winner=counts[a]===counts[b] ? (Math.random()<.5?a:b) : counts[a]>counts[b]?a:b
     setMap(w,winner)
-    g.phase='opponents'
-    g.until=w.tick+Math.round(INTRO_SECONDS*w.hz)
+    g.phase=g.repeat?'countdown':'opponents'
+    g.until=g.repeat?w.startAt:w.tick+Math.round(INTRO_SECONDS*w.hz)
     // Re-evaluate all runways against the chosen obstacles before introductions.
     for(const p of w.riders.values())w.spawn(p)
   }else if(g.phase==='opponents'){

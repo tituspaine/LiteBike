@@ -1,0 +1,123 @@
+body.relay{--home-ink:#72f6e0}
+#launch .archetype{grid-template-columns:.94fr .82fr 1.24fr}
+#launch .archetype button{padding:0;gap:.33em;letter-spacing:.015em;min-width:0;font-size:clamp(12px,min(1.21vw,2.3dvh),18px)}
+#launch .links:has(#range:not([hidden])){justify-content:space-between;gap:4px}
+#launch .links:has(#range:not([hidden])) button{margin:0;padding-inline:0;white-space:nowrap}
+@media(max-width:1130px),(max-height:620px){
+ #launch .archetype button svg,#launch .links:has(#range:not([hidden])) svg{display:none}
+ #launch .links:has(#range:not([hidden])) button{font-size:clamp(11px,1.58vw,15px)}
+ #rewards #careerKey span{display:none}
+ #rewards #careerKey{padding-inline:1.65vw}
+}
+@media(max-width:720px) and (orientation:landscape){
+ #launch .archetype button{font-size:11px}
+ #rewards #garage svg{display:none}
+ #rewards #careerKey{padding:0 1vw}
+}
+#career{width:min(94vw,764px);border-radius:10px;padding:clamp(16px,3vw,30px);background:linear-gradient(142deg,#191b2b,#0c101a 65%);scrollbar-width:thin;--highlight:var(--home-ink)}
+#career .kicker{color:var(--highlight);font-size:12px;margin-bottom:17px}
+#careerNav{display:flex;gap:22px;margin:0 0 16px;border-bottom:1px solid #fff3}
+#careerNav button{font:700 clamp(13px,2.4vw,19px) var(--ui);padding:4px 0 8px;color:#aab0c9;border-bottom:2px solid transparent}
+#careerNav button[aria-pressed=true]{color:white;border-color:var(--highlight)}
+.careerLead,.pathHelp,.clipTools div,.reportCard{font:500 clamp(12px,1.8vw,15px)/1.4 Space;color:#c7cde1}
+.careerLead{margin:12px 0}
+.pathGrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.pathGrid button{position:relative;padding:14px 16px;border:1px solid #fff2;background:linear-gradient(115deg,#ffffff0c,#ffffff03);border-radius:5px;white-space:normal;text-align:left}
+.pathGrid button[aria-pressed=true]{border-color:var(--highlight);background:linear-gradient(110deg,color-mix(in srgb,var(--highlight) 10%,transparent),#fff0)}
+.pathGrid button[aria-pressed=true] :is(.pathCount,.pathPrize){color:var(--highlight)}
+.pathName{font:700 clamp(16px,2.5vw,22px) var(--ui);line-height:1.2;margin-bottom:5px}
+.pathPrize,.pathCount{font:700 clamp(10px,1.65vw,13px) var(--ui);color:#e7edff}
+.pathCount{float:right}
+.pathMeter{height:3px;background:#ffffff22;margin:12px 0 8px}
+.pathMeter:after{content:'';display:block;width:var(--progress);height:100%;background:var(--highlight)}
+#filmPanel canvas{display:block;width:100%;max-width:min(60rem,100dvh);margin:12px auto;border:1px solid #fff2;border-radius:5px}
+.pathSwatches,.clipTools,.layoutFoot{display:flex;align-items:center;gap:9px}
+.pathSwatches button{width:32px;height:32px;border-radius:50%}
+.pathSwatches button[aria-pressed=true]{outline:2px solid white;outline-offset:2px}
+.reportCard{margin:10px 0;padding:13px 14px;line-height:1.6;background:#fff1;border-left:2px solid var(--highlight)}
+.reportCard .pathPrize{color:var(--highlight);margin-bottom:4px}
+.clipTools button,.careerAction,.layoutFoot button{font:700 14px var(--ui);border-radius:5px;padding:10px 16px;background:#242939;border:1px solid #ffffff25}
+.clipTools button:first-child,#reportOpt,#layoutSave{color:#0b1420;background:var(--highlight,var(--home-ink))}
+.matchReward{position:absolute;top:calc(var(--top) + clamp(46px,9dvh,74px));right:var(--right);z-index:3;max-width:24vw;padding:9px 11px;background:#0c1327dc;color:var(--home-ink);border-right:2px solid;line-height:1.45;text-align:right}
+@media(max-height:450px){
+ #career .kicker{display:none}
+ #careerNav{margin:0 0 6px}
+ .pathGrid button{padding:9px 11px}
+ .careerLead{margin:6px 0}
+ .pathMeter{margin:6px 0}
+ .pathHelp{min-height:2.6em}
+ .pathName{margin-bottom:2px}
+}
+@media(max-width:490px){
+ .pathGrid{grid-template-columns:1fr}
+ #careerNav{gap:14px}
+ .clipTools{flex-wrap:wrap}
+}
+#battleHUD #dockKey{width:auto;height:44px;font:700 clamp(10px,1.45vw,16px) var(--ui);border-radius:4px;bottom:var(--bottom);left:50%;transform:translateX(-50%);padding:0 .92em;background:#83ffea;color:#071528;border:0;box-shadow:0 0 20px #66ffe348}
+#battleHUD #rideBoost{color:#86ffe6;font-size:clamp(9px,1.2vw,13px);border-color:currentColor}
+#battleHUD #rideBoost:disabled,#slideKey:disabled{opacity:.55;cursor:default}
+#relayState,#rangeStats{left:50%;transform:translateX(-50%);top:calc(var(--top) + clamp(34px,9.7dvh,56px) + 2.5em);text-align:center;color:#aaf5fc;white-space:nowrap}
+.relay #battleHUD #opNotice,#battleHUD:has(#rangeStats:not([hidden])) #opNotice{bottom:36%}
+#battleHUD #sprintState{left:var(--stickx);bottom:calc(var(--sticky) + var(--base)*.58);transform:translateX(-50%);color:#b4f6ff}
+#hud.southpaw #spaceBase,#hud.southpaw #sprintState{left:calc(100% - var(--stickx))}
+#hud.dual.southpaw #moveRest{left:auto;right:calc(var(--aim-x) - 54px)}
+#hud.dual.southpaw #aimRest{right:auto;left:calc(var(--move-x) - 54px)}
+#hud.dual.southpaw #fire{right:auto;left:calc(var(--move-x) - 23px)}
+#layoutEditor{--safe-left:env(safe-area-inset-left);--safe-right:env(safe-area-inset-right);--safe-bottom:env(safe-area-inset-bottom);--key:clamp(43px,11.5dvh,64px);--big:calc(1.57 * var(--key));position:fixed;inset:0;overflow:hidden;width:100vw;height:100dvh;max-width:none;max-height:none;border:0;padding:0;touch-action:none;background:radial-gradient(ellipse at center,#1d2d3edb,#080915f2)}
+.layoutHead,.layoutFoot{position:absolute;left:50%;transform:translateX(-50%);text-align:center;font:700 18px var(--ui);white-space:nowrap}
+.layoutHead{top:6dvh}
+.layoutHead span{display:block;color:var(--home-ink);font-size:12px;margin-top:4px}
+.layoutFoot{bottom:max(4dvh,env(safe-area-inset-bottom))}
+#layoutEditor :is(#layoutFire,#layoutAim){position:absolute;touch-action:none;border:1px dashed var(--home-ink);background:#0f1923;border-radius:50%;font:700 clamp(11px,1.5vw,15px) var(--ui)}
+#battleHUD #shootKey,#layoutEditor #layoutFire{left:auto;right:calc(var(--fire-x) - var(--big)*.5);top:calc(var(--fire-y) - var(--big)*.5);bottom:auto;width:var(--big);height:var(--big)}
+#battleHUD :is(#scopeKey,#rideBoost),#layoutEditor #layoutAim{left:auto;right:calc(var(--ads-x) - var(--key)*.5);top:calc(var(--ads-y) - var(--key)*.5);bottom:auto;width:var(--key);height:var(--key)}
+#hud.southpaw #battleHUD #shootKey,#layoutEditor.southpaw #layoutFire{right:auto;left:calc(var(--fire-x) - var(--big)*.5)}
+#hud.southpaw #battleHUD :is(#scopeKey,#rideBoost),#layoutEditor.southpaw #layoutAim{right:auto;left:calc(var(--ads-x) - var(--key)*.5)}
+#battleHUD #jumpKey{--order:0}
+#battleHUD #slideKey{--order:1}
+#battleHUD #reloadKey{--order:2}
+#battleHUD #swapKey{--order:3}
+#battleHUD:has(#rideBoost:not([hidden])) #reloadKey{--order:0}
+#battleHUD:has(#rideBoost:not([hidden])) #swapKey{--order:1}
+#battleHUD :is(#jumpKey,#slideKey,#reloadKey,#swapKey){--step:min(7.1vw,calc(var(--key)*1.26));width:min(calc(var(--step) - 3px),var(--key));height:min(calc(var(--step) - 3px),var(--key));right:calc(var(--right) + var(--step)*var(--order));bottom:var(--bottom)}
+.southpaw #battleHUD :is(#jumpKey,#slideKey,#reloadKey,#swapKey){right:auto;left:calc(var(--left) + var(--step)*var(--order))}
+#battleHUD #arm,#battleHUD #vitals{min-width:0;width:12vw;padding:5px 7px;white-space:nowrap}
+#battleHUD #arm{right:31%}
+#battleHUD #vitals{left:31%}
+#battleHUD #lockKey{font-size:clamp(9px,1.23vw,13px);padding:1em .7em}
+@media(max-width:800px){
+ #battleHUD #arm,#battleHUD #vitals{font-size:9px;letter-spacing:0}
+ #battleHUD #arm #ammo,#battleHUD #lifeLabel{font-size:14px}
+ #battleHUD #dockKey{padding-inline:5px}
+}
+#rejoin{position:absolute;inset:0;display:grid;place-content:center;gap:16px;background:#060a16df;z-index:12;pointer-events:auto;font-size:clamp(14px,2vw,20px)}
+#dropMatch{padding:12px;background:#ffffff10;border:1px solid #ffffff47;border-radius:6px}
+#career #careerClose{position:absolute;top:14px;right:16px}
+#careerNav{padding-right:36px}
+/* Respawn controls sit on a short rail outside the surviving pilot's view. */
+#respawnDeck{inset:0;display:grid;place-items:end center;padding-bottom:var(--bottom);background:linear-gradient(transparent 57%,#050918c9)}
+#battleHUD.watching :is(#mission,#opNotice,#sectorHint){display:none}
+#watchBar{position:absolute;left:50%;top:calc(var(--top) + clamp(36px,10dvh,66px));transform:translateX(-50%);display:flex;align-items:center;gap:8px}
+#watchBar>div{background:#070d1fd9;padding:7px 14px;min-width:min(32vw,265px);white-space:nowrap;text-align:center;border-top:2px solid #91efff;font-size:clamp(10px,1.45vw,15px);line-height:1.48}
+#watchState{color:#95f4ff;font-size:.93em}
+#battleHUD #watchBar button{font-size:30px;width:42px;height:42px;font-family:Arial,sans-serif}
+#kitTray{background:linear-gradient(100deg,#08101aee,#181d2ef5);padding:8px 12px;display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px 10px;border:1px solid #c0d8ff42;border-radius:7px}
+#kitGuns{display:flex;gap:4px;grid-area:2/1}
+#kitDetail{grid-area:1/2;text-align:right;color:#cad5e8;white-space:nowrap}
+#respawnLabel{color:#ffbb79;grid-area:1/1;white-space:nowrap}
+#battleHUD #kitTray button{width:auto;height:clamp(34px,9dvh,46px);border-radius:4px;border-color:#ffffff40;padding:0 clamp(6px,1.8vw,20px);font-size:clamp(11px,1.65vw,16px);background:#fff1}
+#battleHUD #kitTray #kitMod{grid-area:2/2}
+#battleHUD #throwables{left:var(--left);top:calc(var(--top) + var(--radius) + 24px);display:flex;gap:clamp(4px,.65vw,8px)}
+#battleHUD #throwables button{--item:clamp(36px,10dvh,55px);width:var(--item);height:var(--item);border-radius:24%;background:#0c12219e;grid-template-rows:64% auto;line-height:1;gap:0;border-color:#ffffff76}
+#battleHUD #throwables button:disabled{opacity:.36;cursor:default}
+#battleHUD #throwables button svg{width:54%;height:85%;margin-top:4px}
+#battleHUD #throwables button span{font-size:clamp(8px,2dvh,11px);letter-spacing:0}
+.southpaw #battleHUD #throwables{left:auto;right:var(--right)}
+#battleHUD #sprintState{bottom:calc(var(--sticky) + var(--base)*.55)}
+#sectorHint{background:#08101a70;padding:2px 4px}
+#battleHUD #opRanks{max-width:80vw;text-align:center}
+@media(max-height:355px){
+ #battleHUD #watchBar{top:calc(var(--top) + 35px)}
+ #kitTray{padding:6px 9px}
+ #battleHUD #throwables{top:calc(var(--top) + var(--radius) + 21px)}
+}

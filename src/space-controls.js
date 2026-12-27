@@ -1,19 +1,13 @@
+import {obscured} from './ordnance.js'
 import {bearing,wrap,dx,dz} from './heading.js'
-import {covers,guns} from './ground.js'
+import {sightBlocked,guns} from './ground.js'
+import {hasTerrain} from './terrain.js'
 const half=Math.PI/2,clamp=(n,a,b)=>Math.max(a,Math.min(b,n))
 
 // Only choose silhouettes visible from the eye. A blind shot at a panel
 // still follows the touched ray. The arena decides what the round penetrates.
 export function visible(f,p){
-  const m=f.me,x=p.x-m.x,z=p.z-m.z
-  const plan=covers(f.map)
-  for(let i=0;i<plan.length;i++){
-    const [cx,cz,w,d,,mat]=plan[i]
-    if(mat==='glass'||f.broken.includes(i))continue
-    const a=p.x+m.x-2*cx,b=p.z+m.z-2*cz
-    if(Math.abs(a)<=w+Math.abs(x)&&Math.abs(b)<=d+Math.abs(z)&&Math.abs(a*z-b*x)<=w*Math.abs(z)+d*Math.abs(x))return false
-  }
-  return true
+  return !obscured(f.clouds,f.me,p)&&!sightBlocked(f.map,f.broken,f.me,p,hasTerrain(f.mode))
 }
 export function screenShot(f,x,y,w,h,fov){
   const m=f.me,unit=h/(2*Math.tan(fov*Math.PI/360))
@@ -25,7 +19,8 @@ export function screenShot(f,x,y,w,h,fov){
     const front=rx*sn-rz*cs,side=rx*cs+rz*sn
     if(front<=.05)continue
     const screenY=dy=>h/2-unit*(dy*cp-front*sp)/(front*cp+dy*sp)
-    const head=screenY(.27),feet=screenY(-1.51)
+    const offset=(p.y||0)-(m.eye??1.55)
+    const head=screenY(offset+(p.slide?1.02:1.82)),feet=screenY(offset+.04)
     const px=w/2+unit*side/Math.max(.1,front*cp-.41*sp)
     const r=clamp(.48*unit/front+9,17,84)
     const misses=((x-px)/r)**2+((y-clamp(y,head,feet))/Math.max(r*.7,14))**2
@@ -33,7 +28,7 @@ export function screenShot(f,x,y,w,h,fov){
     if(misses>1||score>=winner||!visible(f,p))continue
     winner=score
     const high=y<head+(feet-head)*.125&&y>=head-4
-    result={dir:bearing(rx,rz),pitch:Math.atan2(high?.185:-.43,Math.hypot(rx,rz)),id:p.id}
+    result={dir:bearing(rx,rz),pitch:Math.atan2(offset+(p.slide?(high?.92:.52):(high?1.735:1.12)),Math.hypot(rx,rz)),id:p.id}
   }
   if(result)return result
   const ux=(x-w/2)/unit,uy=(h/2-y)/unit,forward=cp-uy*sp
@@ -45,15 +40,26 @@ export function footControls(game,profile,frame,camera,enabled,preview){
   let drive,look,trigger,epoch,auto=false,stickX=0,stickY=0,last=0,previous='',frozen=false
   const pose=()=>frame()?.me
   function motion(){
+    v.sprint=false
+    if(pose()?.bike){
+      const turn=stickX+Number(held.has('KeyD'))-Number(held.has('KeyA'))
+      v.x=clamp(turn*(.62+.38*Math.abs(turn)),-1,1)
+      v.z=held.has('KeyS')?1:Math.max(0,stickY)
+      if(!look&&(!trigger||!trigger.drag)&&!document.pointerLockElement){v.dir=pose().dir;v.pitch=0}
+      return
+    }
     const right=stickX+Number(held.has('KeyD'))-Number(held.has('KeyA'))
     const up=-stickY+Number(held.has('KeyW'))-Number(held.has('KeyS'))
+    v.sprint=!v.zoom&&!trigger&&!auto&&up>.4&&(held.has('ShiftLeft')||held.has('ShiftRight')||-stickY>.84)
     const sn=dx(v.dir),cs=-dz(v.dir),speed=(v.zoom?.68:1)/Math.max(1,Math.hypot(right,up))
     v.x=(right*cs+up*sn)*speed;v.z=(right*sn-up*cs)*speed
   }
   let lastPress=false,nextKick=0
-  function send(tap=false,load=0,swap=0,force=false){
+  function send(tap=false,load=0,swap=0,force=false,aux=0){
     const now=performance.now()
+    const yaw=v.dir,pitch=v.pitch
     motion()
+    if(tap&&pose()?.bike){v.dir=yaw;v.pitch=pitch}
     if(!force&&now-last<54)return
     const fire=tap?2:trigger||auto||held.has('Space')?1:0
     const str=[Math.round(v.x*100),Math.round(v.z*100),Math.round(1000*v.dir),Math.round(v.pitch*1000),fire].join()
@@ -67,25 +73,48 @@ export function footControls(game,profile,frame,camera,enabled,preview){
       preview?.(m.weapon,now*.001)
     }
     lastPress=fire===1
-    game.groundInput(fire,load,swap)
+    game.groundInput(fire,load,swap,aux||(v.sprint?4:0))
   }
-  function active(){return enabled()&&frame()?.phase==='live'&&!pose()?.dead}
+  function active(){return enabled()&&frame()?.phase==='live'&&!pose()?.dead&&!pose()?.transfer}
   function clear(){
-    held.clear();drive=look=trigger=null;stickX=stickY=0;auto=v.zoom=false
+    assist=false;held.clear();drive=look=trigger=null;stickX=stickY=0;auto=v.zoom=false
     $('spaceStick').hidden=true
     $('scopeKey').setAttribute('aria-pressed','false')
     $('shootKey').classList.remove('held')
     if(!game.closed&&game.view.id)send(false,0,0,true)
   }
+  let assist=false
+  function autoAds(start){
+    if(start){
+      if(v.zoom||profile.hipFire||pose()?.bike)return
+      assist=true
+    }else if(!assist)return
+    v.zoom=assist=start
+    $('scopeKey').setAttribute('aria-pressed',String(start))
+  }
   function zoom(){
-    if(!active())return
-    v.zoom=!v.zoom
+    if(!active()||pose()?.bike)return
+    assist=false;v.zoom=!v.zoom
     $('scopeKey').setAttribute('aria-pressed',!!v.zoom)
     send(false,0,0,true)
   }
   function action(k){
     if(!active())return
-    if(k==='aim')zoom()
+    if(k==='dock'||k==='boost'){
+      if(k==='dock'?pose()?.canSwap:pose()?.bike)send(false,0,0,true,k==='dock'?1:2)
+    }
+    else if(['mine','smoke','frag'].includes(k)){
+      if(pose()?.bike||!pose()?.[k]||pose()?.throwIn>0)return
+      send(false,0,0,true,{mine:6,smoke:7,frag:8}[k])
+    }
+    else if(k==='jump'||k==='slide'){
+      if(pose()?.bike)return
+      const action=k==='jump'?3:5
+      motion()
+      game.view.action?.(action)
+      send(false,0,0,true,action)
+    }
+    else if(k==='aim')zoom()
     else send(false,+(k==='reload'),+(k==='swap'),true)
   }
   function rotate(mx,my,mouse=false){
@@ -104,11 +133,14 @@ export function footControls(game,profile,frame,camera,enabled,preview){
       for(const p of f.players){
         if(p===f.me||p.dead||p.team&&p.team===f.me.team||!visible(f,p))continue
         const gap=Math.hypot((p.x-f.me.x)*k+innerWidth/2-x,(p.z-f.me.z)*k+innerHeight/2-y)
-        if(gap<best){best=gap;v.dir=bearing(p.x-f.me.x,p.z-f.me.z)}
+        if(gap<best){
+          best=gap;v.dir=bearing(p.x-f.me.x,p.z-f.me.z)
+          v.pitch=Math.atan2((p.y||0)+(p.slide?.58:1.2)-(f.me.eye??1.55),Math.hypot(p.x-f.me.x,p.z-f.me.z))
+        }
       }
       return best<21
     }
-    const ray=screenShot(f,x,y,innerWidth,innerHeight,c.fov)
+    const ray=f.me.bike&&c.aimRide?c.aimRide(f,x,y,innerWidth,innerHeight):screenShot(f,x,y,innerWidth,innerHeight,c.fov)
     v.dir=ray.dir;v.pitch=ray.pitch
     return !!ray.id
   }
@@ -134,7 +166,7 @@ export function footControls(game,profile,frame,camera,enabled,preview){
     const cx=pad.x+pad.width/2,cy=pad.y+pad.height/2
     const onPad=!mouse&&!button&&Math.hypot(x-cx,y-cy)<=pad.width*.62
     if(button||locked){
-      trigger=p;send(false,0,0,true);$('shootKey').classList.add('held');return
+      trigger=p;autoAds(true);send(false,0,0,true);$('shootKey').classList.add('held');return
     }
     if(onPad&&!drive){
       drive=p;p.x=cx;p.y=cy;place(p,e);return
@@ -144,11 +176,11 @@ export function footControls(game,profile,frame,camera,enabled,preview){
     const oldDir=v.dir,oldPitch=v.pitch
     const target=aim(x,y)
     if(mouse||target){
-      p.fired=auto=true
+      p.fired=auto=true;autoAds(true)
       send(false,0,0,true)
     }else{
       v.dir=oldDir;v.pitch=oldPitch
-      p.walk=x<innerWidth*.42&&!drive
+      p.walk=(profile.leftHand?x>innerWidth*.58:x<innerWidth*.42)&&!drive
     }
   }
   function move(e){
@@ -160,15 +192,18 @@ export function footControls(game,profile,frame,camera,enabled,preview){
     if(!p.drag&&Math.hypot(e.clientX-p.ox,e.clientY-p.oy)<5)return
     p.drag=true
     if(p.walk&&!drive){drive=p;look=null;place(drive,e);return}
-    if(!camera()&&p.fired)aim(e.clientX,e.clientY)
+    if(pose()?.bike&&camera()&&p!==trigger){
+      aim(e.clientX,e.clientY)
+      if(!p.fired){p.fired=auto=true;send(false,0,0,true)}
+    }else if(!camera()&&p.fired)aim(e.clientX,e.clientY)
     else rotate(e.clientX-p.x,e.clientY-p.y,p.mouse)
     p.x=e.clientX;p.y=e.clientY
   }
   function end(e){
     if(drive?.id===e.pointerId){drive=null;stickX=stickY=0;$('spaceStick').hidden=true}
-    else if(trigger?.id===e.pointerId){trigger=null;$('shootKey').classList.remove('held')}
+    else if(trigger?.id===e.pointerId){trigger=null;if(!auto)autoAds(false);$('shootKey').classList.remove('held')}
     else if(look?.id===e.pointerId){
-      const p=look;look=null;auto=false
+      const p=look;look=null;auto=false;if(!trigger)autoAds(false)
       if(!p.drag&&!p.fired&&e.type==='pointerup'&&active()){
         aim(e.clientX,e.clientY);send(true,0,0,true);return
       }
@@ -181,7 +216,7 @@ export function footControls(game,profile,frame,camera,enabled,preview){
     for(const type of ['pointerup','pointercancel','lostpointercapture'])on(el,type,end)
   }
   // Safari can suppress the emulated click while the other thumb is down.
-  for(const [key,fn] of [['scopeKey',zoom],['reloadKey',()=>action('reload')],['swapKey',()=>action('swap')]]){
+  for(const [key,fn] of [['mineKey',()=>action('mine')],['smokeKey',()=>action('smoke')],['fragKey',()=>action('frag')],['jumpKey',()=>action('jump')],['slideKey',()=>action('slide')],['dockKey',()=>action('dock')],['rideBoost',()=>action('boost')],['scopeKey',zoom],['reloadKey',()=>action('reload')],['swapKey',()=>action('swap')]]){
     on($(key),'pointerdown',e=>{if(!e.button){e.preventDefault();fn()}})
     on($(key),'click',e=>{if(!e.detail)fn()})
   }
@@ -191,16 +226,28 @@ export function footControls(game,profile,frame,camera,enabled,preview){
   on(document,'visibilitychange',clear)
   on(document,'keyup',e=>{if(held.delete(e.code))send(false,0,0,true)})
   on(document,'keydown',e=>{
+    if(active()&&!e.repeat&&['ControlLeft','ControlRight','KeyZ'].includes(e.code)){
+      e.preventDefault();action('slide');return
+    }
     if(!active()||e.altKey||e.ctrlKey||e.metaKey||e.repeat)return
-    if(['KeyA','KeyW','KeyD','KeyS','Space'].includes(e.code)){
+    if(e.code==='Space'&&!pose()?.bike){e.preventDefault();action('jump')}
+    else if(e.code==='ShiftLeft'&&pose()?.bike)action('boost')
+    else if(['KeyA','KeyW','KeyD','KeyS','Space','ShiftLeft','ShiftRight'].includes(e.code)){
       held.add(e.code);send(false,0,0,true);e.preventDefault()
     }else if(e.code==='KeyR')action('reload')
     else if(['Digit1','Digit2','KeyX'].includes(e.code))action('swap')
     else if(e.code==='KeyC')zoom()
+    else if(e.code==='KeyE')action('dock')
+    else if(e.code==='KeyV')action('mine')
+    else if(e.code==='KeyB')action('smoke')
+    else if(e.code==='KeyG')action('frag')
+
     else if(e.code==='KeyL')$('lockKey').click()
   })
+  let mounted
   function update(){
-    if(epoch!==game.view.epoch){
+    if(epoch!==game.view.epoch||mounted!==pose()?.bike){
+      mounted=pose()?.bike
       epoch=game.view.epoch;nextKick=0;clear()
     }
     if(!active()){
@@ -211,7 +258,7 @@ export function footControls(game,profile,frame,camera,enabled,preview){
     frozen=false
     if(look&&!look.walk&&!look.drag&&!look.fired&&performance.now()-look.time>140){
       aim(look.x,look.y)
-      look.fired=auto=true
+      look.fired=auto=true;autoAds(true)
     }
     send()
   }

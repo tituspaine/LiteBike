@@ -88,6 +88,47 @@ export class Motor{
       src.start(t)
       return
     }
+    if(kind==='blast'||kind==='hiss'){
+      const blast=kind==='blast',d=blast?.74:1.42
+      const src=c.createBufferSource(),env=c.createGain(),filter=c.createBiquadFilter()
+      src.buffer=this.noise
+      filter.type=blast?'lowpass':'bandpass'
+      filter.frequency.setValueAtTime(blast?2700:4100,t)
+      filter.frequency.exponentialRampToValueAtTime(blast?96:1300,t+d)
+      env.gain.setValueAtTime(.0001,t)
+      env.gain.exponentialRampToValueAtTime(volume*(blast?.7:.16),t+(blast?.006:.09))
+      env.gain.exponentialRampToValueAtTime(.0001,t+d)
+      src.connect(filter);filter.connect(env)
+      if(c.createStereoPanner){
+        const side=c.createStereoPanner();side.pan.value=Math.max(-1,Math.min(1,pan))
+        env.connect(side);side.connect(this.bus)
+      }else env.connect(this.bus)
+      src.start(t);src.stop(t+d)
+      if(blast){
+        const bass=c.createOscillator(),level=c.createGain()
+        bass.frequency.setValueAtTime(138,t);bass.frequency.exponentialRampToValueAtTime(35,t+.35)
+        level.gain.value=.32;bass.connect(level);level.connect(env);bass.start(t);bass.stop(t+d)
+      }
+      return
+    }
+    if(kind==='glass'||kind==='panel'||kind==='solid'){
+      const glass=kind==='glass',plate=kind==='panel'
+      const d=glass?.24:plate?.16:.09,env=c.createGain(),ring=c.createOscillator()
+      const src=c.createBufferSource(),filter=c.createBiquadFilter()
+      src.buffer=this.noise;filter.type='bandpass'
+      filter.frequency.value=glass?6700:plate?1280:370;filter.Q.value=glass?2.1:.75
+      ring.frequency.setValueAtTime(glass?3500:plate?710:156,t)
+      ring.frequency.exponentialRampToValueAtTime(glass?2900:plate?310:67,t+d)
+      env.gain.setValueAtTime(volume*(glass?.042:.09),t)
+      env.gain.exponentialRampToValueAtTime(.0001,t+d)
+      ring.connect(env);src.connect(filter);filter.connect(env)
+      if(c.createStereoPanner){
+        const side=c.createStereoPanner()
+        side.pan.value=Math.max(-1,Math.min(1,pan));env.connect(side);side.connect(this.bus)
+      }else env.connect(this.bus)
+      src.start(t,Math.random());ring.start(t);ring.stop(t+d);src.stop(t+d)
+      return
+    }
     if(kind==='block'||kind==='burnout'){
       const spin=kind==='burnout',d=spin?.65:.27
       const osc=c.createOscillator(),src=c.createBufferSource(),crunch=c.createBiquadFilter()
