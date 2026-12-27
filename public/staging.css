@@ -103,3 +103,26 @@
   #staging{--pt-label:12px;--pt-pad:11px;--pt-gap:9px}
   #staging .pt-count{letter-spacing:0;font-size:10px}
 }
+#staging .pt-grid select{
+  order:1;color:var(--tone);font-size:var(--pt-small);min-height:calc(var(--pt-seat) - 3px);
+  max-width:9.3em;padding-left:5px;margin-left:auto
+}
+#staging li small{order:2}
+#staging li b{min-width:0;overflow-wrap:anywhere}
+#staging .pt-choices button{padding-inline:3px}
+@media (orientation:landscape) and (max-height:450px){
+  #staging{--pt-gap:clamp(5px,1.9dvh,9px);--pt-row:clamp(30px,9.4dvh,39px)}
+  #staging .pt-grid select{min-height:var(--pt-seat)}
+  #staging li{min-height:calc(var(--pt-seat) + 3px)}
+}
+@media (orientation:landscape) and (max-height:345px){
+  #staging{--pt-gap:5px;--pt-seat:23px;--pt-pad:7px;--pt-row:29px}
+  #staging .pt-body{padding-block:4px}
+  #staging .pt-close{min-height:25px}
+}
+#staging .pt-join .pt-caption{flex:none}
+#staging .pt-policy{color:#ababca}
+@media (orientation:landscape) and (max-height:315px){
+  #staging{--pt-gap:4px;--pt-row:27px;--pt-seat:21px;--pt-pad:6px}
+  #staging .pt-body{padding-block:2px}
+}

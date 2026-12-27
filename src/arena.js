@@ -56,7 +56,8 @@ export class Arena {
 
 // A six-seat match has its own simulation, clock, aliases and peer routing.
 export class Room {
-  constructor(code='',empty=()=>{}) {
+  constructor(code='',empty=()=>{},options={}) {
+    this.options=options
     this.code=code
     this.empty=empty
     this.world = null
@@ -70,16 +71,17 @@ export class Room {
     socket.accept()
     const response = new Response(null,{status:101,webSocket:client})
     if (!this.world) {
-      this.world = new World(mode)
+      this.world = new World(mode,{...this.options,pregame:true})
       this.hz=this.world.hz
       this.interval=Math.max(2,Math.round(this.hz/10))
       this.world.populate()
     }
     // Never accept a name or profile from the request. The only identity is
     // a short-lived number assigned by this running arena.
-    const p = this.world.addHuman(null,url.searchParams.get('color'),url.searchParams.get('model'),url.searchParams.get('kit'),url.searchParams.get('side'))
+    const p = this.world.addHuman(null,url.searchParams.get('color'),url.searchParams.get('model'),url.searchParams.get('kit'),url.searchParams.get('side'),url.searchParams.get('weapon'),url.searchParams.get('tuning'))
+    if(!p){socket.close(4001,'Full');return response}
     const now = Date.now()
-    const state = {p,seen:now,tokens:12,refill:now,initial:true,lastPing:0,signalAt:now,signalBudget:10}
+    const state = {p,seen:now,tokens:12,refill:now,initial:true,sentAck:0,lastPing:0,signalAt:now,signalBudget:10}
     this.clients.set(socket,state)
     this.peers.set(p.id,socket)
     socket.addEventListener('message',e=>this.onMessage(socket,state,e.data))
@@ -136,9 +138,13 @@ export class Room {
       try { ws.send('!') } catch { this.leave(ws) }
       return
     }
-    if (!/^[LRB][0-9]{1,6}$/.test(data)) { this.leave(ws,4002,'Invalid input'); return }
-    const action = data[0]==='L' ? -1 : data[0]==='R' ? 1 : 2
-    if (state.p.respawnTick || state.p.lives===0 || this.world.result) return
+    if (/^V[012]$/.test(data)) {
+      this.world.vote(state.p,+data[1])
+      return
+    }
+    if (!/^[LRBFP][0-9]{1,6}$/.test(data)) { this.leave(ws,4002,'Invalid input'); return }
+    const action = {L:-1,R:1,B:2,F:3,P:4}[data[0]]
+    if (state.p.respawnTick || state.p.lives===0 || this.world.result || this.world.pregame) return
     if (!this.world.command(state.p,action,Number(data.slice(1)))) this.leave(ws,4008,'Input queue')
   }
   leave(ws,code=1000,reason='') {
@@ -167,10 +173,21 @@ export class Room {
       if (this.world.tick % this.interval === 0) flush=true
     } while (this.due <= now && ++steps < Math.ceil(.36*this.hz))
     if (this.due <= now) this.due = now + 1000/this.hz
+    // Idle straightaways only need the usual 10 Hz journal. Send the
+    // whole room a turn on its simulation tick instead of holding the ACK
+    // and new wall until the next scheduled update. Batch simultaneous
+    // changes, including crashes and self-clears, into one packet.
+    const w=this.world
+    if (!flush && (w.changes.events.length || w.changes.clears.length || this.round!==w.round || this.end!==w.roundEnd)) flush=true
+    if (!flush) for (const c of this.clients.values()) {
+      if (c.initial || c.sentAck!==c.p.ack) {flush=true;break}
+    }
     if (flush) this.broadcast(now)
     if (this.world) this.timer=setTimeout(()=>this.run(),Math.max(1,Math.round(this.due-Date.now())))
   }
   broadcast(now) {
+    this.round=this.world.round
+    this.end=this.world.roundEnd
     const delta = JSON.stringify(this.world.packet())
     // Defer removals so all sockets see a consistent snapshot, including
     // clients whose first full-state frame coincides with a disconnect.
@@ -180,6 +197,7 @@ export class Room {
       try {
         ws.send(c.initial ? JSON.stringify({...this.world.packet(c.p.id),room:this.code}) : delta)
         c.initial = false
+        c.sentAck = c.p.ack
       } catch { dropped.push(ws) }
     }
     for (const ws of dropped) this.leave(ws,4000,'Reconnect')

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {effects} from './effects.js'
 import {objectives} from './objective.js'
 import {makeBike} from './bike.js'
 import {makeWorld} from './world.js'
@@ -7,7 +8,7 @@ export const COLORS=['#c2ff36','#27f1ff','#578aff','#b879ff','#ff419c','#ff833b'
 const PI=Math.PI, tau=PI*2, cap=T.MathUtils.clamp, V=T.Vector3
 const paints=COLORS.map(c=>new T.Color(c).convertLinearToSRGB())
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
-const cheap=matchMedia('(pointer:coarse)').matches
+const cheap=navigator.maxTouchPoints>1||matchMedia('(pointer:coarse)').matches
 const layer=document.querySelector('#overlay'), ctx=layer.getContext('2d')
 function fit(c,canvas,w,h,scale) {
   canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);c.setTransform(scale,0,0,scale,0,0)
@@ -124,7 +125,7 @@ function fences(scene){
     wall.visible=light.visible=!!f
     if(!f)return
     uniforms.clock.value=reduced?0:t
-    uniforms.overhead.value=+overhead
+    uniforms.overhead.value=overhead?1:0
     uniforms.player.value.set(f.me.x,f.me.z)
     active.clear()
     for(const b of f.players)if(!b.dead&&!b.out)active.set(b.id,b)
@@ -161,7 +162,7 @@ function shadow(){
 const tmp=new V()
 export class Display{
   constructor(root,color){
-    const renderer=this.renderer=new T.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance'})
+    const renderer=this.renderer=new T.WebGLRenderer({antialias:!cheap,stencil:false,alpha:false,powerPreference:'high-performance'})
     root.appendChild(renderer.domElement)
     renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.1
     renderer.shadowMap.enabled=!cheap;renderer.shadowMap.type=T.PCFShadowMap
@@ -172,26 +173,66 @@ export class Display{
     this.cycle=new T.Group()
     this.cycle.add(bike,shadow());scene.add(this.cycle)
     this.world.reflect(bike)
-    this.walls=fences(scene)
-    this.pool=[];this.debris=[];this.boost=0;this.shake=0;this.quality='Auto';this.limit=cheap?1.45:1.55
-    this.track=false;this.tactical=false;this.resize()
+    this.walls=fences(scene);this.effects=effects(scene,COLORS)
+    this.pool=[];this.debris=[];this.boost=0;this.shake=0;this.quality='Auto';this.limit=cheap?1.28:1.55
+    this.track=false;this.tactical=false;this.small=cheap
+    this.ceiling=cheap?1.28:1.55
+    this.labels=[];this.resize()
   }
   resize(){
     const w=this.w=innerWidth,h=this.h=innerHeight
     this.camera.aspect=w/h
     const ratio=Math.min(devicePixelRatio,this.limit,Math.sqrt((cheap?1400000:3000000)/(w*h)))
-    this.renderer.setPixelRatio(ratio)
-    this.renderer.setSize(w,h,false)
-    fit(ctx,layer,w,h,Math.min(devicePixelRatio,1.6))
+    if(this.drawW!==w||this.drawH!==h||ratio!==this.ratio){
+      this.renderer.setDrawingBufferSize(w,h,ratio)
+      this.ratio=ratio;this.drawW=w;this.drawH=h
+    }
+    if(this.layerW!==w||this.layerH!==h){
+      fit(ctx,layer,w,h,Math.min(devicePixelRatio,cheap?1.25:1.6))
+      this.layerW=w;this.layerH=h
+    }
   }
   setQuality(q){
-    this.quality=q;this.limit=q==='High'?2:q==='Low'?.8:(cheap?1.45:1.55)
-    this.renderer.shadowMap.enabled=q==='High'||q==='Auto'&&!cheap;this.resize()
+    this.quality=q;this.limit=q==='High'?2:q==='Low'?.85:this.ceiling
+    this.renderer.shadowMap.enabled=!cheap&&q!=='Low';this.resize()
   }
   tint(color){this.bike.userData.tint(COLORS[color])}
+  // Snapshot the three actual podium builds once. Reuse the race context
+  // and the same mesh buffers, even when the rider is in tactical view.
+  portrait(canvas,entry){
+    const r=this.renderer
+    if(!this.studio){
+      const scene=new T.Scene(),bike=makeBike('#fff',false)
+      const camera=new T.OrthographicCamera(-2.35,2.35,1.175,-1.175,.1,50)
+      camera.position.set(-8,2.65,-4.65);camera.lookAt(0,.98,0)
+      scene.add(bike)
+      this.studio={scene,bike,camera}
+    }
+    const {scene,bike,camera}=this.studio
+    bike.userData.configure(entry.model,entry.kit)
+    bike.userData.tint(COLORS[entry.color])
+    const viewport=r.getViewport(new T.Vector4()),color=r.getClearColor(new T.Color()),alpha=r.getClearAlpha()
+    const h=Math.floor(Math.min(320/this.ratio,this.h,this.w*.5))
+    try{
+      r.setViewport(0,0,h*2,h)
+      r.setClearColor(0,1)
+      r.render(scene,camera)
+      canvas.width=Math.round(2*h*this.ratio);canvas.height=Math.round(h*this.ratio)
+      const art=canvas.getContext('2d',{willReadFrequently:true})
+      art.drawImage(r.domElement,0,r.domElement.height-canvas.height,canvas.width,canvas.height,0,0,canvas.width,canvas.height)
+      // Strip just the black studio background. The riding context stays
+      // opaque so we never pay a transparency cost during live play.
+      const pixels=art.getImageData(0,0,canvas.width,canvas.height),rgba=pixels.data
+      for(let i=0;i<rgba.length;i+=4)if(!(rgba[i]|rgba[i+1]|rgba[i+2]))rgba[i+3]=0
+      art.putImageData(pixels,0,0)
+    }finally{
+      r.setViewport(viewport);r.setClearColor(color,alpha)
+    }
+  }
   dock(time){
     const {camera:c,cycle,bike}=this,ratio=this.w/this.h,mobile=ratio<=1
-    const shift=mobile?0:(reduced?0:Math.sin(time*.24)*.13)
+    const shift=mobile||cheap?0:(reduced?0:Math.sin(time*.24)*.13)
+    if (this.track)this.bike.userData.race(false)
     cycle.position.set(0,0,0);cycle.rotation.set(0,0,0);bike.rotation.set(0,0,0)
     if(mobile){
       c.position.set(-7.4,2.15,-3.9)
@@ -213,6 +254,7 @@ export class Display{
   }
   race(f,dt,t){
     const {me:m}=f,{camera:c,cycle,bike,w,h}=this
+    this.bike.userData.race(this.quality==='Low'||cheap&&this.quality!=='High')
     const inactive=!!(m.dead||m.out)
     const hold=inactive&&this.track
     const dir=-m.dir*PI/2, jump=!this.track||this.knockedOut||this.deaths!==m.deaths||Math.hypot(cycle.position.x-m.x,cycle.position.z-m.z)>32
@@ -222,10 +264,10 @@ export class Display{
     if(!hold){
       if(jump){this.angle=dir;this.shake=0;this.boost=0}
       let delta=Math.atan2(Math.sin(dir-this.angle),Math.cos(dir-this.angle))
-      this.angle+=delta*(1-Math.exp(-dt*(reduced?80:19)))
+      this.angle+=delta*(1-Math.exp(-dt*(reduced?100:28)))
       this.boost+=((m.boost>0?1:0)-this.boost)*(1-Math.exp(-dt*10))
       this.shake*=Math.exp(-dt*8)
-      cycle.position.set(m.x,0,m.z);cycle.rotation.y=dir
+      cycle.position.set(m.x,0,m.z);cycle.rotation.y=dir-Math.sin(dir-this.angle)*.43
       bike.rotation.z=reduced?0:cap(delta*.27,-.42,.42)
       bike.userData.update?.(dt,m.speed,t)
       const rush=m.speed/(m.boost>0?2:1)>45?1:0
@@ -239,7 +281,7 @@ export class Display{
         const s=Math.sin(this.angle),u=Math.cos(this.angle)
         c.position.set(m.x+s*back,4.02-.45*wide+rush*1.22+this.shake*Math.random(),m.z+u*back)
         c.lookAt(m.x-4.65*s,.91,m.z-4.65*u)
-        if(!reduced)c.rotateZ(-delta*.047)
+        if(!reduced)c.rotateZ(-delta*.028)
         c.fov=(w<h?77:59-3*wide+rush*6)+this.boost*(reduced?2:8)
       }
     }else this.boost=0
@@ -252,6 +294,8 @@ export class Display{
     this.walls(f,t,this.tactical||m.out)
     let j=0
     const near=[]
+    this.labels.length=0
+    const compact=cheap||h<540||w<950
     for(const p of f.players){
       if(p===m||p.dead||p.out)continue
       const d=(p.x-m.x)**2+(p.z-m.z)**2
@@ -261,20 +305,37 @@ export class Display{
       near.push({p,d,x:(tmp.x+1)*w/2,y:(1-tmp.y)*h/2-(this.tactical?20:0)})
     }
     near.sort((a,b)=>a.d-b.d)
-    ctx.textAlign='center';ctx.font='bold 12px Ox, sans-serif';ctx.textBaseline='middle'
+    ctx.textAlign='center';ctx.font=compact?'bold 10px Ox, sans-serif':'bold 12px Ox, sans-serif';ctx.textBaseline='middle'
     for (const {p,d,x,y} of near){
-      if(j>=(cheap?14:24))break
       let b=this.pool[j]
       if(!b){b=makeBike(COLORS[p.color],false);this.pool[j]=b;this.scene.add(b)}
       b.userData.configure?.(p.model,p.kit)
       b.visible=true;b.position.set(p.x,0,p.z);b.rotation.y=-p.dir*PI/2
       if(b.userData.paint!==p.color){b.userData.paint=p.color;b.userData.tint(COLORS[p.color])}
       j++
-      if(d>115**2||j>6)continue
-      const label=(p.id===f.rival?.id?'RIVAL · ':p.team?p.team===m.team?'ALLY · ':'FOE · ':'')+p.name+(p.bot?' · AI':'')
-      const width=ctx.measureText(label).width+14
-      ctx.fillStyle='#0c0b1ccc';ctx.fillRect(x-width/2,y-11,width,20);ctx.fillStyle=COLORS[p.color];ctx.fillRect(x-width/2,y+8,width,2)
-      ctx.fillStyle='#fff';ctx.fillText(label,x,y)
+      // Small chevrons track bikes. Names are reserved for close riders
+      // and never obscure another label, the player's bike or instruments.
+      if(d>100**2||m.out||this.hideNames)continue
+      const rival=p.id===f.rival?.id, ally=m.team&&p.team===m.team
+      const short=compact&&(!rival&&d>28**2||this.labels.length>=2)
+      const label=(rival?'RIVAL  ':'')+p.name
+      const width=short?0:Math.ceil(ctx.measureText(label).width)+14
+      const margin=Math.max(13,w*.018)
+      const ceiling=h<430?Math.max(45,h*.16):Math.max(64,h*.13)
+      const left=x-width/2,right=x+width/2
+      if(left<margin||right>w-margin||y<ceiling||y>h*.66||Math.abs(x-w*.5)<w*.105&&y>h*.44)continue
+      if(!compact&&left<w*.22&&y<h*.46)continue
+      if(this.labels.some(box=>Math.abs(box.y-y)<25&&box.right+5>left&&box.left-5<right))continue
+      this.labels.push({left,right,y})
+      const color=COLORS[p.color]
+      const dx=Math.round(x),dy=Math.round(y)
+      if(!short){
+        ctx.fillStyle='#070819ca';ctx.fillRect(dx-width*.5,dy-13,width,compact?15:17)
+        ctx.fillStyle=color;ctx.fillRect(dx-width*.5,dy-13,2,compact?15:17)
+        ctx.fillStyle='#fcfcff';ctx.fillText(label,dx,dy-(compact?5:4))
+      }
+      ctx.beginPath();ctx.moveTo(dx-4,dy+5);ctx.lineTo(dx,dy+8);ctx.lineTo(dx+4,dy+5)
+      ctx.lineWidth=2;ctx.strokeStyle=ally?'#7cecff':m.team?'#ff758a':color;ctx.stroke()
     }
     for(;j<this.pool.length;j++)this.pool[j].visible=false
     for(const e of f.events){
@@ -293,7 +354,7 @@ export class Display{
       ctx.beginPath();ctx.moveTo((1+tmp.x)*w/2,(1-tmp.y)*h/2);tmp.set(a.x,a.y,a.z).project(c)
       ctx.lineTo((1+tmp.x)*w/2,(1-tmp.y)*h/2);ctx.strokeStyle=a.c;ctx.stroke()
     }
-    if(this.boost>.12&&!reduced){
+    if(this.boost>.12&&!reduced&&this.quality!=='Low'){
       ctx.strokeStyle='rgba(220,247,255,'+this.boost*.4+')';ctx.lineWidth=1.25
       for(let i=0;i<48;i++){
         const a=8.36*i, r=(i*.31+t*2.2)%1*.32+.32, x=Math.cos(a)*w,y=Math.sin(a)*h
@@ -305,8 +366,8 @@ export class Display{
     ctx.clearRect(0,0,this.w,this.h)
     if(f?.me)this.race(f,dt,t);else this.dock(t)
     if(!f?.me)this.bike.userData.update?.(dt,0,t)
-    this.objectives(f,t)
-    this.camera.updateMatrixWorld()
+    this.objectives(f,t);this.effects(f,t)
+    if(!f?.me)this.camera.updateMatrixWorld()
     this.world.update(this.camera,t,f?.size||256,!f?.me)
     this.renderer.render(this.scene,this.camera)
   }

@@ -15,22 +15,29 @@ const zoneFragment = `
   varying vec2 p;
   void main(){
     float r=length(p)*1.13;
-    float a=fract(atan(p.x,p.y)/6.2831853+1.);
     float aa=max(.002,fwidth(r));
+    // In chase view the interior can span most of the screen. Only the
+    // perimeter needs the polar ticks, contested stripes and progress arc.
+    float scan=fract(clock*.33);
+    float ripple=exp(-26.*abs(r-scan))*(1.-scan);
+    float pulse=.5+.5*sin(clock*3.);
+    vec3 fill=tint*(.044+.04*pulse+ripple*.19);
+    if(r<.80){
+      gl_FragColor=vec4(fill,1.);
+      return;
+    }
+    float a=fract(atan(p.x,p.y)/6.2831853+1.);
     float d=abs(r-1.);
     float lit=1.-smoothstep(.007,.007+aa,d);
-    float pulse=.5+.5*sin(clock*3.);
     float edge=exp(-d*32.);
     float tick=1.-smoothstep(.02,.095,abs(fract(a*48.+.5)-.5));
     float slots=step(.91,r)*step(r,.974)*tick;
     float arc=1.-smoothstep(.011,.011+aa,abs(r-.876));
     float side=step(.06,fract(a*12.-clock*.045));
-    float scan=fract(clock*.33);
-    float ripple=exp(-26.*abs(r-scan))*(1.-scan);
     float arcFill=1.-step(progress,a);
     vec3 hot=mix(tint,challenger,arcFill);
     hot=mix(hot,vec3(1.,.68,.21),contested*step(.5,fract(a*24.+clock*.24)));
-    vec3 c=tint*(.044+.04*pulse+ripple*.19)*(1.-smoothstep(.99,1.,r))
+    vec3 c=fill*(1.-smoothstep(.99,1.,r))
           +tint*(edge*.43+slots*.48+arc*side*.24)
           +hot*(lit*.74+arc*arcFill*.91)
           +vec3(.39)*lit;
@@ -125,14 +132,18 @@ export function objectives(scene) {
     -1,-1,0, 1,-1,0, -1,1,0, 1,1,0, -1,-1,1, 1,-1,1, -1,1,1, 1,1,1
   ],3))
   sign.setIndex([0,1,2,2,1,3,4,5,6,6,5,7])
+  // The vertex shader expands each beacon in camera space. Account for that
+  // expansion so Three can safely reject off-screen posts before submission.
+  sign.boundingSphere=new T.Sphere(new T.Vector3(0,6,0),33)
   const bank=[]
+  const labels=new Map()
+  let active=false
   function mesh(geo,vertexShader,fragmentShader,uniforms,layer){
     const m=new T.ShaderMaterial({
       vertexShader,fragmentShader,uniforms:{clock,...uniforms},depthWrite:false,
       transparent:true,blending:geo===sign?T.NormalBlending:T.AdditiveBlending
     })
     const obj=new T.Mesh(geo,m)
-    obj.frustumCulled=false
     obj.visible=false
     obj.renderOrder=layer
     if(geo===stencil)obj.rotation.x=-Math.PI/2
@@ -150,8 +161,10 @@ export function objectives(scene) {
     return bank[i]={ring,marker,tint}
   }
   return function show(f,t){
-    clock.value=t
     const state=f?.objective
+    if(!state&&!active)return
+    active=!!state
+    clock.value=t
     for(const item of bank)item.marker.visible=item.ring.visible=false
     line.visible=!!state && f.mode==='frontline' && Number.isFinite(state.front)
     if(!state)return
@@ -183,8 +196,8 @@ export function objectives(scene) {
       const label=flag?'flag':obj.label||String.fromCharCode(64+n)
       const u=marker.material.uniforms
       if(item.label!==label){
-        u.label.value?.dispose()
-        u.label.value=insignia(String(label),flag)
+        if(!labels.has(label))labels.set(label,insignia(String(label),flag))
+        u.label.value=labels.get(label)
         item.label=label
       }
       u.flag.value=+flag

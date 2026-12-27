@@ -32,7 +32,39 @@ export class Motor{
   }
   fx(kind){
     if(!this.c||this.muted)return
-    const c=this.c,t=c.currentTime,d=kind==='crash'?.46:kind==='boost'?.38:.13
+    const c=this.c,t=c.currentTime
+    if(['pulse','lance','scatter','block','burnout'].includes(kind)){
+      const [freq,end,d,gain,noise]={
+        pulse:[1120,110,.21,.105,.095],lance:[2250,91,.42,.095,.15],
+        scatter:[520,56,.34,.095,.31],block:[330,59,.27,.093,.08],burnout:[74,227,.65,.083,.20]
+      }[kind]
+      const impact=kind==='scatter'||kind==='lance'
+      const s=c.createOscillator(),src=c.createBufferSource(),crunch=c.createBiquadFilter()
+      s.type=kind==='burnout'?'sawtooth':'triangle'
+      s.frequency.setValueAtTime(freq,t);s.frequency.exponentialRampToValueAtTime(end,t+d)
+      src.buffer=this.noise;crunch.type=kind==='burnout'?'bandpass':'lowpass'
+      crunch.frequency.setValueAtTime(impact?6700:2200,t);crunch.frequency.exponentialRampToValueAtTime(kind==='burnout'?3800:160,t+d)
+      const envelope=(src,g,decay)=>{
+        const vol=c.createGain()
+        vol.gain.setValueAtTime(.0001,t);vol.gain.exponentialRampToValueAtTime(g,t+.008);vol.gain.exponentialRampToValueAtTime(.0001,t+decay)
+        src.connect(vol);vol.connect(this.bus)
+      }
+      src.connect(crunch);envelope(crunch,noise,d);envelope(s,gain,d)
+      s.start();src.start();s.stop(t+d);src.stop(t+d)
+      return
+    }
+    if(kind==='podium'||kind==='round'||kind==='start'){
+      // One filtered burst per transition, with a softer tail at the podium.
+      const d=kind==='podium'?.82:kind==='round'?.39:.21
+      const s=c.createBufferSource(),g=c.createGain(),filter=c.createBiquadFilter()
+      s.buffer=this.noise;filter.type='lowpass'
+      filter.frequency.setValueAtTime(kind==='start'?180:3400,t)
+      filter.frequency.exponentialRampToValueAtTime(kind==='start'?2100:95,t+d)
+      g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.19,t+d*.13);g.gain.exponentialRampToValueAtTime(.0001,t+d)
+      s.connect(filter);filter.connect(g);g.connect(this.bus);s.start(t);s.stop(t+d)
+      return
+    }
+    const d=kind==='crash'?.46:kind==='boost'?.38:.13
     const g=c.createGain();g.connect(this.bus)
     g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(kind==='crash'?.32:.09,t+.009);g.gain.exponentialRampToValueAtTime(.0001,t+d)
     let o

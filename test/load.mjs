@@ -73,6 +73,7 @@ try {
           assignments[i]=room
           ids.add(d.room+':'+d.id)
           pilotIds[i]=d.id
+          if(d.pregame?.phase==='vote')socket.send('V'+d.pregame.choices[i%2])
           assert.equal(new Set(d.add.map(row=>row[2])).size,CAPACITY,'Riders must have unique trail colors')
           const own=d.add.find(a=>a[0]===d.id)
           assert.deepEqual(own.slice(4,6),[i%5,(i+1)%4])
@@ -145,6 +146,16 @@ try {
   }
   assertIsolated()
   console.log('Verified transient aliases, room capacity, peer delivery and room isolation.')
+  // Benchmark active play, excluding the ballot, team introductions and countdown.
+  timers.push(setInterval(()=>{
+    for(const ws of clients)if(ws.readyState===1)ws.send('?')
+  },3000))
+  const deadline=Date.now()+30000
+  while([...rooms.values()].some(room=>room.view.pregame)){
+    assert.ok(Date.now()<deadline,'Room failed to launch')
+    assert.equal(closed,0)
+    await wait(50)
+  }
   // Spread commands over time instead of sending every turn on the same tick.
   let seq=0
   timers.push(setInterval(()=>{

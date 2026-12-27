@@ -1,4 +1,4 @@
-import { CAPACITY, MODES } from './sim.js'
+import { CAPACITY, MODES, TEAM_MODES } from './sim.js'
 
 // One ephemeral party per code-scoped Durable Object. Joining a lobby requires
 // the invitation code. Joining the actual match also requires a private ticket.
@@ -6,6 +6,8 @@ const VALID=/^[a-f0-9]{32}$/
 const ranks=['Any','Bronze','Silver','Gold','Platinum','Apex']
 const token=()=>crypto.randomUUID().replaceAll('-','')
 const validMode=m=>typeof m==='string' && Object.hasOwn(MODES,m)
+const validSettings=({mode,rank,capacity,map})=>validMode(mode) && ranks.includes(rank)
+  && [2,4,CAPACITY].includes(capacity) && [null,0,1,2].includes(map)
 function send(ws,data) {
   try { ws.send(JSON.stringify(data));return true } catch { return false }
 }
@@ -47,15 +49,15 @@ export class Party {
     if(q.get('create')==='1') {
       if(this.code) return reject('This room already has a host.')
       const mode=q.get('mode')??'multiplayer',rank=q.get('rank')??'Any',kind=q.get('kind')??'private'
-      if(!validMode(mode) || !ranks.includes(rank) || !['private','clan'].includes(kind))
+      const capacity=q.has('capacity')?Number(q.get('capacity')):CAPACITY
+      const stage=q.get('map')??'vote'
+      const map=stage==='vote'?null:/^[0-2]$/.test(stage)?Number(stage):NaN
+      if(!validSettings({mode,rank,capacity,map}) || !['private','clan'].includes(kind))
         return reject('Invalid room settings.')
-      this.code=code
-      this.mode=mode
-      this.rank=rank
-      this.kind=kind
+      Object.assign(this,{code,mode,rank,kind,capacity,map})
     }
     if(!this.code) return reject('This room is no longer available.')
-    if(this.members.size>=CAPACITY) return reject('All six seats are taken.',4001)
+    if(this.members.size>=this.capacity) return reject('All '+this.capacity+' seats are taken.',4001)
     const [client,ws]=Object.values(new WebSocketPair())
     ws.accept()
     let id
@@ -68,10 +70,24 @@ export class Party {
     this.state()
     return new Response(null,{status:101,webSocket:client})
   }
+  // Lock explicit choices first. Fill Auto seats in join order so the grid
+  // previews the same teams before all clients cross the socket handoff.
+  lineup() {
+    const players=Array.from(this.members.values(),({id,ready,side})=>({id,ready,side,team:side}))
+    if(TEAM_MODES.includes(this.mode)) {
+      const counts=[0,0,0]
+      for(const p of players)counts[p.side]++
+      for(const p of players)if(!p.side){
+        p.team=counts[1]<=counts[2]?1:2
+        counts[p.team]++
+      }
+    }
+    return players
+  }
   state() {
-    const players=Array.from(this.members.values(),({id,ready,side})=>({id,ready,side}))
-    const {host,mode,rank,kind}=this
-    for(const [ws,m] of this.members) send(ws,{type:'state',me:m.id,host,mode,rank,kind,players})
+    const players=this.lineup()
+    const {host,mode,rank,kind,capacity,map}=this
+    for(const [ws,m] of this.members)send(ws,{type:'state',me:m.id,host,mode,rank,kind,capacity,map,players})
   }
   depart(ws) {
     const m=this.members.get(ws)
@@ -101,17 +117,34 @@ export class Party {
         if(typeof msg.ready!=='boolean')return error(ws,'Invalid ready status.')
         m.ready=msg.ready
         break
-      case 'side':
-        if(![0,1,2].includes(msg.side))return error(ws,'Invalid side.')
-        m.side=msg.side
+      case 'side': {
+        if(!TEAM_MODES.includes(this.mode) || ![0,1,2].includes(msg.side))return error(ws,'Invalid side.')
+        const peers=[...this.members.values()]
+        const target=msg.id===undefined?m:peers.find(p=>p.id===msg.id)
+        if(!target || (target!==m && this.host!==m.id))return error(ws,'Only the host can assign other riders.')
+        if(target.side!==msg.side){
+          if(msg.side && peers.filter(p=>p.side===msg.side).length>=this.capacity/2)
+            return error(ws,'That team is full. Choose Auto or the other team.')
+          target.side=msg.side
+          target.ready=false
+        }
         break
+      }
       case 'set': {
         if(this.host!==m.id) return error(ws,'Only the host can change settings.')
-        const mode=msg.mode??this.mode,rank=msg.rank??this.rank
-        if(!validMode(mode) || !ranks.includes(rank))return error(ws,'Invalid mode or target rank.')
-        if(mode!==this.mode || rank!==this.rank) for(const peer of this.members.values())peer.ready=false
-        this.mode=mode
-        this.rank=rank
+        const {mode=this.mode,rank=this.rank,capacity=this.capacity,map=this.map}=msg
+        if(!validSettings({mode,rank,capacity,map}))return error(ws,'Invalid room settings.')
+        if(capacity<this.members.size)return error(ws,'The room already has more riders than that.')
+        const peers=[...this.members.values()],team=TEAM_MODES.includes(mode)
+        if(team && [1,2].some(side=>peers.filter(p=>p.side===side).length>capacity/2))
+          return error(ws,'Reassign riders before reducing team size.')
+        if(mode!==this.mode || rank!==this.rank || capacity!==this.capacity || map!==this.map){
+          for(const peer of peers){
+            peer.ready=false
+            if(!team)peer.side=0
+          }
+        }
+        Object.assign(this,{mode,rank,capacity,map})
         break
       }
       case 'start':
@@ -127,13 +160,14 @@ export class Party {
   launch() {
     // Use a separate public match identifier. No ticket or invitation code
     // is included in simulation packets, names or signaling messages.
-    this.room=new this.Room(token().slice(0,12),()=>this.reset())
-    const seats=[...this.members.entries()]
+    const {capacity,map,mode}=this
+    this.room=new this.Room(token().slice(0,12),()=>this.reset(),{capacity,map,private:true})
+    const lineup=this.lineup(), seats=[...this.members.keys()]
     this.members.clear()
-    for(const [ws,{side}] of seats) {
+    for(const [index,ws] of seats.entries()) {
       const ticket=token()
-      this.tickets.set(ticket,{side,socket:null})
-      send(ws,{type:'launch',mode:this.mode,ticket})
+      this.tickets.set(ticket,{side:lineup[index].team,socket:null})
+      send(ws,{type:'launch',mode,ticket,capacity,map})
       try { ws.close(1000,'Launching') } catch {}
     }
     // A guest that never completes the handoff loses the unused credential.
@@ -151,7 +185,7 @@ export class Party {
     // Build a fresh URL from explicitly allowed fields only. The caller's
     // room code, profile fields and team override are never forwarded.
     const join=new URL('/play',url.origin)
-    for(const k of ['model','kit','color']) if(q.has(k))join.searchParams.set(k,q.get(k))
+    for(const k of ['model','kit','color','weapon','tuning']) if(q.has(k))join.searchParams.set(k,q.get(k))
     join.searchParams.set('side',seat.side)
     const before=new Set(this.room.clients.keys())
     const response=this.room.join(join,this.mode)

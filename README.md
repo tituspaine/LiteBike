@@ -1,37 +1,60 @@
-# LIGHT BIKE
+# Biker Lite
 
-[Play LIGHT BIKE](https://lightbike.tituspainework.workers.dev/) · Orendrix Arcade
+[Play Biker Lite](https://lightbike.tituspainework.workers.dev/) · Orendrix Arcade
 
-Ride in landscape. Every match has six bikes, each with a different color. Each trail stays solid until its rider crosses it, crashes or leaves. Cross your own trail to erase it safely and start a new one exactly at the crossing. Hit another rider’s trail or the boundary and you lose a life. Friendly walls are dangerous too.
+Ride in landscape. Each rider has a unique trail color. You and your teammates can cross your trail or shoot you to clear it safely. Crossing your own trail erases it and starts a fresh line. An enemy trail, shot, solid obstacle, arena boundary or hostile barrier can take a life. A three-second countdown and short shield protect each return.
 
-With lives left, a three-second countdown fades the arena back into view. A short shield allows a safe re-entry and leaves no trail. When a round ends, the next starts automatically after four seconds. Each round lasts up to three minutes.
+## Match flow
+
+- **Vote.** Choose between two randomly drawn arenas in six seconds. Bots vote too. Ties resolve randomly. A private host can select the arena directly. Riders entering a match in progress join its current phase.
+- **Walkout.** The opposing riders enter first, followed by your side. Tunnel cameras show the equipped bikes, weapons and previous match stats. The countdown starts after both entrances. In 2D, the same lineups appear as stills.
+- **Race.** The total clock runs for three minutes, including five-second intermissions. A solo round goes to the first rider with five KOs or the last one standing. Teams win rounds by scoring eight KOs or exhausting the opposition’s twelve lives. The round standings show the leader and each rider’s results. Lives and trails reset for the next round.
+- **Finish.** Round wins decide the match. Team ties use objective points, then team KOs. Solo ties use total KOs, then fewer deaths. The individual podium uses KOs, then fewer deaths, then rounds won. It shows the top three, or both riders in a duel. The MVP replay reconstructs a real knockout from movement and impact data, favoring streaks, speed and close passes. No knockout means no replay. The next match starts after twelve seconds.
 
 ## Controls
 
 | Action | Phone or tablet | Desktop |
 | --- | --- | --- |
-| Turn 90° | Tap either side or swipe | A / D, arrow keys or click either side |
-| Boost | Swipe up or tap the boost meter | Space or left Shift |
+| Turn 90° | Touch the outer third on either side or swipe across the middle | A / D, arrow keys or click either side |
+| Boost | Swipe up in the middle or tap the boost meter | Space or left Shift |
+| Shoot | Double-tap the middle or tap the crosshair | E |
+| Barrier | Swipe down in the middle or tap the wall | R |
 | Camera | Camera button | C |
 | Chat, friends and voice | Chat button | F |
 | Quick chat | Speech bolt | Q |
 | Mute | Speaker | M |
 | Menu | Three bars | Esc |
 
+The default **Instant turns** control responds as soon as your thumb lands in an outer third of the screen. Choose **Swipe anywhere** in Settings to start a gesture anywhere on the road. The boost meter is at the lower left. You can hide rider names to keep the horizon clear.
+
+**Graphics** starts in Auto, which adjusts resolution as you ride. Try Performance for a lower graphics load or Detail for a sharper picture. The in-game menu shows measured frame rate, connection details and the client build number. The Home Screen version requests a standalone landscape window. Your profile is local, so switching browser contexts may start a separate profile.
+
 The arena continues while the menu is open. Practice runs the simulation locally with bots after the page loads. The 3D renderer uses WebGL with adaptive resolution. A 2D view takes over if WebGL is unavailable.
+
+## Loadout
+
+All guns are available free. Shots travel straight and stop at cover. Friendly hits clear a trail without scoring. Spawn shields prevent firing and protect the rider. Barriers deploy behind the bike, last five seconds, and recharge in ten. Your own barrier can knock you out. Your teammates can ride through it.
+
+| Gun | Reach | Recharge | Fire |
+| --- | ---: | ---: | --- |
+| Pulse | 52 m | 2.4 s | Single beam with a one-metre margin |
+| Lance | 90 m | 4.6 s | Precise long shot |
+| Scatter | 34 m | 3.4 s | Three rays |
+
+Overclock reduces range and recharge time by 20%. Focus Lens increases both by 20%. Each upgrade costs 50 earned credits for all weapons. Ranked uses stock tuning and equal bike stats.
 
 ## Ways to play
 
 | Mode | Goal |
 | --- | --- |
-| Easy, Multiplayer, Fast, Hyper Mode | Free-for-all at 72, 108, 155 or 205 km/h. Boost doubles speed. Each rider has four lives. Last rider standing wins. At timeout, remaining lives decide, then KOs. |
+| Easy, Multiplayer, Fast, Hyper Mode | Free-for-all at 72, 108, 155 or 205 km/h. Boost doubles speed. Each rider has four lives. Eliminating the other riders wins the round. |
 | Ranked | Automatic rival pairing every 30 seconds. A rival KO scores 3 points and other KOs score 2. Fewer deaths break ties. All chassis use equal stats. Ratings start at 1000 each session. |
 | Hardpoint | Hold the center for two seconds to capture it. Contested zones stop scoring. |
 | Capture the Flag | Bring their flag home while your own flag is there. Crashes return carried flags. |
 | Frontline | Hold at least two of three posts to move the front. Push it through the other side for a bonus. |
 | Clan War | Score team KOs for Dawn or Dusk. Choose a preferred side with friends. Teams balance automatically. |
 
-The four team modes are 3v3 with twelve shared lives per side. Exhausting the other team’s lives wins immediately. At timeout, team points decide. Public matchmaking fills separate six-seat arenas. Bots fill open seats. Nova City, Polar Rift and Ember Core change the scenery on your device. If your favorite paint is unavailable, the match assigns another color and the garage keeps your preference.
+Public team matches are 3v3. Private hosts can pick 1v1, 2v2 or 3v3, or choose two, four or six solo riders. Bots fill open seats. Nova City has eight solid towers, Polar Rift has long channels, and Ember Core has a reactor maze. All riders share the same collision layout. Changing the lobby backdrop in Loadout only affects your preview.
 
 ## Rooms and chat
 
@@ -45,7 +68,7 @@ The four team modes are 3v3 with twelve shared lives per side. Exhausting the ot
 Choose a trail color and a chassis. R-07 is the baseline. Kestrel extends boost, Bastion extends the spawn shield, and Specter shortens recharge. Apex combines the strongest tuning and includes all cosmetic kits. The declared future one-time price is $19.99. All five presets are free to equip during this preview. There is no payment integration or charge.
 
 - Claim 25 credits with the gift button once per UTC day, checked against the Worker clock. Device time, time zone and location do not set the day.
-- Earn 10 XP per KO and 50 XP per heat win. A KO earns 10 credits online or 5 in practice. Heat wins award 100 credits and unlock Pulse rims. Ranked duel wins add 25 credits and 20 XP.
+- Earn 10 XP per KO and 50 XP per match win. A KO earns 10 credits online or 5 in practice. Match wins award 100 credits and unlock Pulse rims. Ranked duel wins add 25 credits and 20 XP.
 - Spend credits on Pulse rims, Ion fins and Twin jets. These kits change appearance. Each 100 XP gives a level. At level 3 (200 XP), use the shield button to found a clan.
 - In a live arena, open chat and invite the other rider by their session alias. After connecting, both riders add each other as friends. The founder can invite friends of any level. Rosters support up to 24 members and update on direct reconnect with the founder.
 
@@ -55,9 +78,9 @@ The browser stores the profile, callsign, settings, contact keys, friend list, c
 
 The Worker assigns a temporary alias. In-memory Cloudflare Durable Objects handle live movement, cosmetics, input limits, boosts, collisions, team scores, ratings, temporary room seats, connection signaling and live World and Clan message delivery. There is no server-side chat history. When the last rider leaves a match its simulation is discarded. The game makes no database writes. Worker invocation logs and traces are disabled in the deployment configuration. Infrastructure providers still process connection metadata.
 
-Direct text and opt-in microphone audio use one-to-one WebRTC. Cloudflare STUN helps peers discover routes. Accepting a connection can reveal your network address to the other rider. No TURN fallback is provided, so some networks may prevent direct chat. The game does not record voice. Engine sounds are synthesized locally.
+Direct text and opt-in microphone audio use one-to-one WebRTC. Cloudflare STUN helps peers discover routes. Accepting a connection can reveal your network address to the other rider. No TURN fallback is provided, so some networks may prevent direct chat. The local mic display responds to real signal levels and returns to a flat line when silent or muted. Muting releases capture. The game does not record voice. Engine, weapon and impact sounds are synthesized locally.
 
-The server accepts turn and boost commands and calculates movement and results itself. It ignores client-supplied speed, points and rank. A local-only wallet and clan membership can still be edited or reset. Avoid using them for paid ownership, cash prizes or a permanent competitive ladder.
+The server accepts turn, fire, barrier and boost commands and calculates movement and results itself. It ignores client-supplied speed, points and rank. A local-only wallet and clan membership can still be edited or reset. Avoid using them for paid ownership, cash prizes or a permanent competitive ladder.
 
 ## Development
 

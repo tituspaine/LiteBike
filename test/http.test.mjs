@@ -49,9 +49,37 @@ test('same-mode peers see the same turn while the other arena remains empty',asy
   assert.equal((await status('easy')).humans,0)
   const [a,b]=await Promise.all([join(),join()])
   assert.notEqual(a.first.id,b.first.id)
-  const old=a.first.moves.find(m=>m[0]===a.first.id)
+  assert.equal(a.first.pregame.phase,'vote')
+  assert.deepEqual(a.first.pregame.choices,b.first.pregame.choices)
+  const choice=a.first.pregame.choices[0]
+  const waitForStart=async({socket,first})=>{
+    let map=first.map,seenVote=false
+    const phases=['vote']
+    for await(const [packet] of on(socket,'message',{signal:AbortSignal.timeout(30000)})){
+      if(String(packet)==='!')continue
+      const d=JSON.parse(packet)
+      if(d.map!==undefined)map=d.map
+      if(d.pregame?.votes[a.first.id]===choice)seenVote=true
+      if(d.pregame && d.pregame.phase!==phases.at(-1))phases.push(d.pregame.phase)
+      if(d.pregame===null){
+        assert.ok(seenVote)
+        assert.deepEqual(phases,['vote','opponents','team','countdown'])
+        return {map,old:d.moves.find(m=>m[0]===a.first.id)}
+      }
+    }
+  }
+  const heartbeat=setInterval(()=>{
+    for(const peer of [a,b])if(peer.socket.readyState===1)peer.socket.send('?')
+  },3000)
+  t.after(()=>clearInterval(heartbeat))
+  const start=Promise.all([waitForStart(a),waitForStart(b)])
+  a.socket.send('V'+choice)
+  const [ownStart,peerStart]=await start
+  assert.deepEqual(ownStart,peerStart)
+  const {old}=ownStart
   const observe=async socket=>{
     for await(const [packet] of on(socket,'message',{signal:AbortSignal.timeout(5000)})){
+      if(String(packet)==='!')continue
       const row=JSON.parse(packet).moves.find(m=>m[0]===a.first.id && m[13]===7)
       if(row) return row
     }

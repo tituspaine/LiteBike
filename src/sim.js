@@ -1,10 +1,14 @@
+import { Combat,choice,gun } from './combat.js'
+import {MAPS,beginMatch,stepPregame,castVote,removeVoter,matchPacket} from './prematch.js'
+
 // Authority shared by the Durable Object and offline practice. Distances are
 // metres. A normal tick advances one lattice point, a boost advances two,
 // resolving each crossing separately, including head-on ties.
 export const HZ = 30, SPEED = 30, BOOST_SPEED = 60, BOOST_TIME = .8, RECHARGE = 5
 export const SHIELD = 1.5, HEAT = 180, MIN_SIZE = 164, MAX_SIZE = MIN_SIZE, CAPACITY = 6
 export const DX = [0, 1, 0, -1], DZ = [-1, 0, 1, 0]
-export const RESPAWN = 3, LIVES = 4, TEAM_LIVES = 12, BREAK = 4
+export const RESPAWN = 3, LIVES = 4, TEAM_LIVES = 12, BREAK = 5, PODIUM = 12
+export const SOLO_TARGET = 5, TEAM_TARGET = 8
 export const MIN_RIDERS = CAPACITY, TURN_DELAY = 3
 // One board cell per tick keeps collision rules identical at every pace.
 // Trails last until their owner crashes, crosses them, leaves or the heat ends.
@@ -48,21 +52,43 @@ export function byScore(a,b) { return b.kos - a.kos || a.deaths - b.deaths || a.
 // A frame is an ordered journal over WebSocket. Each changed straightaway is
 // encoded once for the room, regardless of connected client count. An absolute
 // anchor and authoritative simulation tick suffice between turns or crashes.
-const identity = p => [p.id,p.name,p.color,+p.bot,p.model,p.kit,p.team]
+const identity = p => [p.id,p.name,p.color,+p.bot,p.model,p.kit,p.team,p.weapon,p.tuning]
+function byMerit(a,b) {
+  return b.matchKos-a.matchKos || a.matchDeaths-b.matchDeaths || b.roundWins-a.roundWins || a.id-b.id
+}
+function standing(p) {
+  const {id,name,color,model,kit,team,kos,deaths,streak,matchKos,matchDeaths,roundWins}=p
+  return {id,name,color,model,kit,team,kos,deaths,streak,matchKos,matchDeaths,roundWins,points:matchKos}
+}
 function motion(p) {
   const m=[p.id,p.x,p.z,p.dir,p.t0,p.x0,p.z0,p.shieldEnd,p.boostEnd,p.ready,p.kos,p.deaths,p.streak,p.ack]
   if (p.rating!==undefined) m.push(p.rating,p.duel,p.duelDeaths,p.rivalId,p.wins)
+  m.push(p.matchKos,p.matchDeaths,p.roundWins,p.fireReady,p.blockReady)
   return m
 }
 function fresh() { return {add:[],remove:[],lines:[],events:[],clears:[]} }
 
 export class World {
-  constructor(mode) {
+  constructor(mode,options={}) {
+    this.capacity=[2,4,6].includes(options.capacity)?options.capacity:CAPACITY
+    this.private=options.private===true
+    this.withPregame=options.pregame===true
+    this.fixedMap=Number.isInteger(options.map)&&MAPS[options.map]?options.map:null
+    this.map=this.pregame=null
+    this.obstacles=[]
     this.mode=modeOf(mode)
     this.pace=MODES[this.mode]
     this.hz=this.pace.hz
     this.tick = 0
+    // One deadline for every round in the match, including its breaks.
     this.roundEnd = HEAT * this.hz
+    this.round=1
+    this.roundWins=[0,0]
+    this.matchKills=[0,0]
+    this.pastScores=[0,0]
+    this.teamKills=[0,0]
+    this.tape=[]
+    this.combat=new Combat()
     this.ranked = this.mode==='ranked'
     this.duelEnd = this.ranked ? 30*this.hz : 0
     this.nextId = 1
@@ -72,6 +98,7 @@ export class World {
     this.changes = fresh()
     this.dirty = new Set()
     this.targets = new Map()
+    this.sweeps=new Set()
     this.running = []
     this.result=null
     this.restartAt=0
@@ -79,8 +106,11 @@ export class World {
     this.size=MIN_SIZE
     this.width=2*this.size+1
     this.owners=new Int32Array(this.width*this.width)
+    this.blocked=new Uint8Array(this.owners.length)
+    beginMatch(this)
     this.setupObjective()
   }
+  vote(p,id) {return castVote(this,p,id)}
   index(x,z) { return (z + this.size)*this.width+x+this.size }
   alive(p) { return p.lives>0 && !p.respawnTick }
   // A rider owns at most one entry per occupied board cell. Reclaiming an
@@ -92,8 +122,8 @@ export class World {
     this.changes.lines=this.changes.lines.filter(l=>l[0]!==p.id)
     if (!this.changes.clears.includes(p.id)) this.changes.clears.push(p.id)
   }
-  join(name,color,bot=false,model=0,kit=0,side=0) {
-    if (this.riders.size >= CAPACITY) return null
+  join(name,color,bot=false,model=0,kit=0,side=0,weapon=0,tuning=0) {
+    if (this.riders.size >= this.capacity) return null
     const id = this.nextId++
     const alias = name == null ? 'Pilot-'+String(id).padStart(3,'0') : cleanName(name)
     // Reserve paint for the seat even while waiting to respawn. Never
@@ -102,6 +132,8 @@ export class World {
     color=cleanColor(color)
     while(used.has(color)) color=(color+1)%6
     const p = {id,name:alias,color,bot,model:cleanModel(model),kit:cleanStyle(kit),
+      weapon:bot ? id%3 : choice(weapon),tuning:this.ranked ? 0 : choice(tuning),
+      fireReady:0,blockReady:0,matchKos:0,matchDeaths:0,roundWins:0,
       kos:0,deaths:0,streak:0,ack:0,queue:[],lastTurn:-999,cells:[],respawnTick:0}
     p.stats=tune(this.mode,p.model)
     p.team=this.objective ? (cleanSide(side) || (this.riders.size%2+1)) : 0
@@ -119,16 +151,19 @@ export class World {
     this.changes.add.push(identity(p))
     return p
   }
-  addHuman(name,color,model=0,kit=0,side=0) {
-    if (this.humans >= CAPACITY) return null
+  addHuman(name,color,model=0,kit=0,side=0,weapon=0,tuning=0) {
+    if (this.humans >= this.capacity) return null
     const bots=[...this.riders.values()].filter(p=>p.bot)
     const preferred=bots.find(p=>p.color===cleanColor(color))
     if (this.objective) {
       let balance=0
       for (const q of this.riders.values()) if (!q.bot) balance+=q.team===1 ? 1 : -1
-      side=balance>0 ? 2 : balance<0 ? 1 : cleanSide(side) || preferred?.team || randomInt(2)+1
+      const requested=cleanSide(side)
+      const seats=requested===1 ? this.humans+balance : this.humans-balance
+      side=this.private && requested && seats<this.capacity ? requested :
+        balance>0 ? 2 : balance<0 ? 1 : requested || preferred?.team || randomInt(2)+1
     }
-    if (this.riders.size>=CAPACITY) {
+    if (this.riders.size>=this.capacity) {
       // Preserve seat health before honoring a preferred color. If the
       // requested paint belongs to a human, use the vacated bot's color.
       const eligible=this.objective ? bots.filter(p=>p.team===side) : bots
@@ -136,13 +171,13 @@ export class World {
       if (!replaced) return null
       this.leave(replaced)
     }
-    const p = this.join(name,color,false,model,kit,side)
+    const p = this.join(name,color,false,model,kit,side,weapon,tuning)
     if (this.ranked && this.humans===1) this.duelEnd=this.tick+30*this.hz
     this.populate()
     return p
   }
   populate() {
-    const target=CAPACITY
+    const target=this.capacity
     const taken = new Set()
     for (const p of this.riders.values()) if (p.bot) {
       if (this.riders.size>target) this.leave(p)
@@ -311,6 +346,8 @@ export class World {
   }
   leave(p) {
     if (!this.riders.delete(p.id)) return
+    this.combat.expire(this.tick,p.id)
+    removeVoter(this,p)
     this.drop(p)
     this.clearTrail(p)
     if (!this.objective) this.vacancies.push({lives:p.lives,respawnTick:p.respawnTick,human:!p.bot})
@@ -331,18 +368,25 @@ export class World {
       if (x * DX[dir] + z * DZ[dir] > this.size - 135) dir = (dir + 2) % 4
       const sx=x+DX[dir]*shield, sz=z+DZ[dir]*shield
       if (Math.abs(sx)>=this.size-8 || Math.abs(sz)>=this.size-8) continue
+      // Shields ignore trails but never pass through structural cover.
+      if(this.obstacles.length){
+        const step=DX[dir]+this.width*DZ[dir]
+        let i=0,key=this.index(x,z)
+        while(i<=shield&&!this.blocked[key]){i++;key+=step}
+        if(i<=shield)continue
+      }
       const ahead=this.ray(sx,sz,dir,this.hz+16,p.id)
       const side=Math.max(this.ray(sx,sz,(dir+1)%4,16,p.id),this.ray(sx,sz,(dir+3)%4,16,p.id))
       let score=ahead*2+side
-      if (this.owners[this.index(sx,sz)]) score-=60
+      if (this.owners[this.index(sx,sz)] || this.combat?.cells.has(this.index(sx,sz))) score-=60
       for (const q of this.riders.values()) if(q!==p && this.alive(q) &&
         ((q.x-x)**2+(q.z-z)**2<25**2 || (q.x-sx)**2+(q.z-sz)**2<12**2)) score-=50
       if (score>best) {best=score;p.x=x;p.z=z;p.dir=dir}
       if (score>=2*this.hz+16) break
     }
-    if (!Number.isFinite(best)) { p.x=0;p.z=0;p.dir=0 }
+    if (!Number.isFinite(best)) { p.x=p.team===2?140:-140;p.z=0;p.dir=p.team===2?3:1 }
     p.respawnTick=0
-    p.shieldEnd = this.tick + shield
+    p.shieldEnd = (this.pregame?this.startAt:this.tick) + shield
     p.t0 = p.shieldEnd
     p.x0 = p.x
     p.z0 = p.z
@@ -355,48 +399,106 @@ export class World {
     p.crash = false
     this.dirty.add(p)
   }
+  teammate(p,id) {
+    return !!(id && p?.team && id!==p.id && this.riders.get(id)?.team===p.team)
+  }
+  sweep(p,t) {
+    this.clearTrail(p)
+    p.x0=p.x;p.z0=p.z;p.t0=t
+    this.dirty.add(p)
+  }
   ray(x,z,d,limit,own=0) {
     const dx = DX[d], dz = DZ[d]
     let key = this.index(x,z)
     const inc = dx + this.width * dz
+    const rider=this.riders.get(own)
     for (let n=1; n<=limit; ++n) {
       x += dx; z += dz; key += inc
-      if (Math.abs(x)>=this.size || Math.abs(z)>=this.size || (this.owners[key] && this.owners[key]!==own)) return n - 1
+      if (Math.abs(x)>=this.size || Math.abs(z)>=this.size || this.blocked[key]) return n-1
+      const block=this.combat.cells.size && this.combat.cells.get(key), trail=this.owners[key]
+      if ((block && !this.teammate(rider,block)) || (trail && trail!==own && !this.teammate(rider,trail))) return n-1
     }
     return limit
   }
   driveBot(p) {
-    if (this.tick<p.shieldEnd-5 || (this.tick + p.id) % this.pace.botStep !== 0) return
-    const gap = this.ray(p.x,p.z,p.dir,70,p.id)
-    if (this.objective?.zones.length && gap>12 && Math.random()<.42) {
-      const o=this.objective
-      const goal=this.mode==='ctf' ? o.zones[o.flags[2-p.team].carrier===p.id ? p.team-1 : 2-p.team] :
-        o.zones[p.id%o.zones.length]
-      const x=goal.x-p.x,z=goal.z-p.z
-      const fwd=x*DX[p.dir]+z*DZ[p.dir], cross=x*DX[(p.dir+1)%4]+z*DZ[(p.dir+1)%4]
-      if (fwd<goal.radius*.4 && (Math.abs(cross)>goal.radius*.38 || fwd<0)) {
-        const turn=cross>0 ? 1 : -1
-        if (this.ray(p.x,p.z,(p.dir+turn+4)%4,14,p.id)>10) { this.command(p,turn); return }
-      }
-    }
-    if (this.mode==='easy' && gap<9 && Math.random()<.22) return
-    if (gap > (this.tick < p.boostEnd ? 18 : 10) && Math.random() > .047) {
-      if (this.mode!=='easy' && gap > 64 && this.tick >= p.ready && Math.random() < .016) this.command(p,2)
+    if (this.tick<p.shieldEnd-5 || this.tick<p.nextThink) return
+    // React on a human-scale cadence, not to every simulation tick. Slight
+    // differences in timing and preferred cutting distances prevent convoys.
+    const easy=this.mode==='easy', hz=this.hz
+    const think=easy ? .35 : hz>32 ? .16 : .21
+    p.nextThink=this.tick+Math.max(3,Math.round(hz*think*(.8+Math.random()*.55)))
+    const speed=this.tick<p.boostEnd ? 2 : 1
+    const gap=this.ray(p.x,p.z,p.dir,72,p.id)
+    const brake=Math.ceil(hz*think*1.18)*speed
+    const left=this.ray(p.x,p.z,(p.dir+3)%4,60,p.id)
+    const right=this.ray(p.x,p.z,(p.dir+1)%4,60,p.id)
+    const safe=Math.max(6,brake)
+    if (gap<=brake) {
+      if (Math.max(left,right)>gap) this.command(p,left>right ? -1:1)
       return
     }
-    // Probe the open corridor on each side. Random deviations avoid endless
-    // synchronized circuits, but never intentionally enter a blocked turn.
-    const left = this.ray(p.x,p.z,(p.dir+3)%4,68,p.id)
-    const right = this.ray(p.x,p.z,(p.dir+1)%4,68,p.id)
-    if (Math.max(left,right) < Math.min(gap,8)) return
-    const choice = left > 8 && right > 8 ? left + randomInt(24) > right + randomInt(24) : left > right
-    this.command(p,choice ? -1 : 1)
+
+    const o=this.objective
+    let target=null,best=Infinity
+    for (const q of this.riders.values()) {
+      if (q===p || p.team && q.team===p.team || !this.alive(q) || this.tick<q.shieldEnd) continue
+      const x=q.x-p.x,z=q.z-p.z
+      const distance=Math.abs(x)+Math.abs(z)
+      // An approaching rider or a carrier is a better cutting opportunity
+      // than a closer bike already moving away from us.
+      const away=x*DX[q.dir]+z*DZ[q.dir]
+      const goal=o?.flags[p.team-1]?.carrier===q.id || p.rivalId===q.id
+      const cost=(distance+.5*away)*(goal ? .48 : q.id===p.hunt ? .78 : 1)
+      if (cost<best) {best=cost;target=q}
+    }
+    if (target && this.tick>=p.shieldEnd && (target.bot || this.tick>target.shieldEnd+hz)) {
+      const ox=target.x-p.x,oz=target.z-p.z
+      const fwd=ox*DX[p.dir]+oz*DZ[p.dir], side=Math.abs(ox*DZ[p.dir]-oz*DX[p.dir])
+      const g=gun(p.weapon,p.tuning)
+      const aim=side<=g.width || p.weapon===2 && side===Math.round(fwd*.2)
+      if (this.tick>=p.fireReady && aim && fwd>0 && fwd<=g.range && fwd<=gap+1 && Math.random()<(easy ? .08 : .35)) {
+        this.command(p,3)
+        return
+      }
+      if (this.tick>=p.blockReady && fwd<-12 && fwd>-55 && side<8 && Math.random()<(easy ? .06 : .22)) {
+        this.command(p,4)
+        return
+      }
+    }
+    let x=0,z=0,radius=3
+    const flag=this.mode==='ctf', carrying=flag && o.flags[2-p.team].carrier===p.id
+    // Rotate objective runners. Others intercept nearby enemies, especially
+    // a flag thief, while the carrier returns directly to base.
+    const runner=(p.id+Math.floor(this.tick/(hz*12)))%3!==0
+    if (o?.zones.length && (carrying || !target || runner && best>32)) {
+      const zone=flag ? o.zones[carrying ? p.team-1 : 2-p.team] : o.zones[p.id%o.zones.length]
+      x=zone.x-p.x;z=zone.z-p.z
+      radius=zone.radius*.5
+    } else if (target) {
+      p.hunt=target.id
+      x=target.x-p.x;z=target.z-p.z
+      const reach=Math.abs(x)+Math.abs(z)
+      const lead=Math.min(65,Math.round(reach*.58)+5)
+      const ahead=Math.min(lead,this.ray(target.x,target.z,target.dir,lead,target.id))
+      x+=DX[target.dir]*ahead;z+=DZ[target.dir]*ahead
+    } else {
+      x=-p.x;z=-p.z
+      radius=25
+    }
+    const forward=x*DX[p.dir]+z*DZ[p.dir], cross=x*DX[(p.dir+1)%4]+z*DZ[(p.dir+1)%4]
+    const toward=cross>0 ? 1 : -1, lane=toward===1 ? right : left
+    if (forward<radius || Math.abs(cross)>forward*1.8+15 || Math.random()<.045) {
+      if (lane>safe && Math.abs(cross)>radius*.5) {this.command(p,toward);return}
+      if (forward<0 && Math.max(left,right)>safe) {this.command(p,left>right ? -1:1);return}
+    }
+    if (!easy && p.ready<=this.tick && gap>hz*.75 && forward>12 && Math.random()<.38)
+      this.command(p,2)
   }
   command(p,action,seq=0) {
-    if (p.queue.length >= 4 || ![-1,1,2].includes(action)) return false
+    if (p.queue.length >= 4 || ![-1,1,2,3,4].includes(action)) return false
     // A late input from the preceding life is valid traffic but must never
     // leak across a countdown into the next bike's steering queue.
-    if (this.result || !this.alive(p)) {p.ack=seq;this.dirty.add(p);return true}
+    if (this.pregame || this.result || !this.alive(p)) {p.ack=seq;this.dirty.add(p);return true}
     p.queue.push([action,seq])
     return true
   }
@@ -408,12 +510,15 @@ export class World {
   }
   prepare(p) {
     if (p.bot) this.driveBot(p)
+    p.use=0
+    p.cause='wall'
     let change = this.tick===p.boostEnd
-    if (p.queue.length && (this.tick - p.lastTurn >= (this.mode==='easy' ? 2 : TURN_DELAY) || p.queue[0][0] === 2)) {
+    if (p.queue.length && (this.tick - p.lastTurn >= (this.mode==='easy' ? 2 : TURN_DELAY) || p.queue[0][0] >= 2)) {
       const [action,seq] = p.queue.shift()
       p.ack = seq
       this.dirty.add(p)
-      if (action === 2) {
+      if (action>=3) p.use=action
+      else if (action === 2) {
         if (p.ready <= this.tick) {
           p.boostEnd = this.tick + Math.round(this.hz*p.stats.boost)
           p.ready = this.tick + Math.round(this.hz*p.stats.recharge)
@@ -436,27 +541,51 @@ export class World {
   }
   move(substep) {
     this.targets.clear()
+    this.sweeps.clear()
     for (const p of this.running) {
+      p.arrival=-1
+      p.sweep=0
       if (p.crash || p.steps <= substep) continue
       const x = p.x + DX[p.dir], z = p.z + DZ[p.dir]
       p.nx = x; p.nz = z; p.killer = 0
-      if (Math.abs(x)>=this.size || Math.abs(z)>=this.size) { p.crash=true; continue }
+      if (Math.abs(x)>=this.size || Math.abs(z)>=this.size || this.blocked[this.index(x,z)]) { p.crash=true; continue }
       if (p.ghost) continue
       const key = this.index(x,z)
-      if (this.owners[key] && this.owners[key]!==p.id) {
+      const placed=this.combat.cells.get(key)
+      const block=this.teammate(p,placed) ? 0 : placed
+      const owner=this.owners[key]
+      if (this.teammate(p,owner)) p.sweep=owner
+      if (block || owner && owner!==p.id && !p.sweep) {
         p.crash=true
-        p.killer=this.owners[key]
+        p.cause=block ? 'block' : 'trail'
+        p.killer=block===p.id ? 0 : block || this.owners[key]
+        p.hitAt=substep
       } else {
         // Resolve simultaneous arrivals before committing any moves. No first
         // mover advantage. Head-on ties award no KO to either rider.
         const other = this.targets.get(key)
-        if (other) p.crash = other.crash = true
-        else this.targets.set(key,p)
+        p.arrival=key
+        if (!other) this.targets.set(key,p)
+        else if (!other.crash && this.teammate(p,other.id)) {
+          this.sweeps.add(other)
+          this.sweeps.add(p)
+        } else {
+          for (const q of this.running) {
+            if (q.arrival===key) q.crash=true
+            if (q===p) break
+          }
+        }
       }
+    }
+    // Photograph impacts before a crash or self-clear erases a wall.
+    for (const victim of this.running) if (victim.crash && victim.killer && victim.hitAt===substep) {
+      const killer=this.riders.get(victim.killer)
+      if (killer && (!victim.team || killer.team!==victim.team)) this.highlight(killer,victim,substep)
     }
     for (const p of this.running) {
       if (p.crash || p.steps <= substep) continue
       p.x=p.nx; p.z=p.nz
+      if (p.sweep) this.sweeps.add(this.riders.get(p.sweep))
       if (!p.ghost) {
         const key = this.index(p.x,p.z)
         // The shield can end on another wall. Begin on the first free
@@ -472,6 +601,55 @@ export class World {
         p.cells.push(key)
       }
     }
+    // Resolve all friendly crossings together. A new brush starts at
+    // the ally's own current position, never at the other bike's location.
+    for (const q of this.sweeps) if (!q.crash)
+      this.sweep(q,this.tick+Math.min(1,(substep+1)/q.steps))
+  }
+  // Store only 3 seconds of positions at 8 Hz. Each active rider retains
+  // one best KO. No video frames, client-authored positions or disk writes.
+  sample() {
+    if (this.tape.length && Math.floor(this.tick*8/this.hz)===Math.floor((this.tick-1)*8/this.hz)) return
+    const riders=[]
+    for (const p of this.riders.values()) if (this.alive(p)) riders.push([p.id,p.x,p.z,p.dir])
+    this.tape.push({tick:this.tick,riders})
+    if (this.tape.length>25) this.tape.shift()
+  }
+  highlight(killer,victim,substep) {
+    const x=victim.nx,z=victim.nz,id=killer.id
+    const distance=Math.hypot(killer.x-x,killer.z-z)
+    // Favor consecutive KOs, high-speed cuts and close passes.
+    const value=50*killer.streak+20*(killer.steps===2)+15*(victim.steps===2)+40/(1+distance*.04)
+    if (killer.best && killer.best.value>=value) return
+    const hit=this.tick+(substep+1)/victim.steps
+    const samples=this.tape.filter(s=>s.tick>=hit-3*this.hz)
+    const start=samples[0]?.tick ?? this.tick
+    const seconds=t=>(t-start)/this.hz
+    const duration=seconds(hit)
+    const frames=samples.map(s=>({t:seconds(s.tick),riders:s.riders.filter(r=>this.riders.has(r[0]))}))
+    const riders=[],roster=[],trails=[]
+    for (const p of this.riders.values()) {
+      roster.push([p.id,p.name,p.color,p.model,p.kit,p.team])
+      if (!this.alive(p)) continue
+      const px=p.steps>substep ? p.nx : p.x, pz=p.steps>substep ? p.nz : p.z
+      riders.push([p.id,px,pz,p.dir])
+      if (p.cells.length && p.t0<hit)
+        trails.push([p.id,p.color,p.x0,p.z0,px,pz,seconds(p.t0),duration])
+    }
+    frames.push({t:duration,riders})
+    // Keep recent walls in the scene plus the exact lethal segment,
+    // even if its owner drew that segment early in the round.
+    let fatal
+    for (let i=this.history.length-1;i>=0;i--) {
+      const [owner,color,t0,t1,x0,z0,x1,z1]=this.history[i]
+      const lethal=owner===id && (x-x0)*(x-x1)<=0 && (z-z0)*(z-z1)<=0
+      if (lethal) fatal=[owner,color,x0,z0,x1,z1,seconds(t0),seconds(t1)]
+      else if (trails.length<127) trails.push([owner,color,x0,z0,x1,z1,seconds(t0),seconds(t1)])
+      if (trails.length>=127 && fatal) break
+    }
+    if (fatal) trails.push(fatal)
+    killer.best={value,clip:{id,victim:victim.id,x,z,duration,frames,trails,roster,map:this.map,
+      cause:victim.cause,...this.combat.replay(start,this.hz)}}
   }
   freeze(p,erase=false) {
     if (erase) this.clearTrail(p)
@@ -483,10 +661,15 @@ export class World {
     this.dirty.add(p)
   }
   step() {
+    if(this.pregame)return stepPregame(this)
     if (this.result) {
-      if (++this.tick>=this.restartAt) this.resetRound()
+      ++this.tick
+      if (this.result.phase==='round' && this.tick>=this.roundEnd) this.finishMatch()
+      else if (this.tick>=this.restartAt) this.resetRound()
       return
     }
+    this.combat.expire(this.tick)
+    this.sample()
     this.running.length = 0
     let boost = false
     for (const p of this.riders.values()) {
@@ -500,6 +683,7 @@ export class World {
       this.running.push(p)
       if (p.steps===2) boost=true
     }
+    this.combat.resolve(this)
     this.move(0)
     if (boost) {
       // Simultaneous collisions resolve together. A rider who died during
@@ -510,17 +694,24 @@ export class World {
     ++this.tick
     for (const p of this.running) if (p.crash) {
       this.freeze(p,true)
+      this.combat.expire(this.tick,p.id)
       this.drop(p)
       const source = this.riders.get(p.killer)
       const killer = p.team && source?.team===p.team ? null : source
       if (killer) {
         killer.kos++
+        killer.matchKos++
+        if (killer.team) {
+          this.teamKills[killer.team-1]++
+          this.matchKills[killer.team-1]++
+        }
         if (this.mode==='war') this.objective.scores[killer.team-1]++
         if (killer.rivalId && killer.lives) killer.duel += killer.rivalId===p.id ? 3 : 2
         if (!killer.crash) killer.streak++
         this.dirty.add(killer)
       }
       p.deaths++
+      p.matchDeaths++
       p.streak=0
       if (p.team) {
         const pool=this.objective.lives
@@ -528,10 +719,10 @@ export class World {
       } else p.lives=Math.max(0,p.lives-1)
       p.respawnTick=p.lives ? this.tick+RESPAWN*this.hz : 0
       if (p.rivalId) p.duelDeaths++
-      this.changes.events.push({type:'crash',id:p.id,x:p.nx,z:p.nz,color:p.color,
+      this.changes.events.push({type:'crash',cause:p.cause,id:p.id,x:p.nx,z:p.nz,color:p.color,
         name:p.name,killer:killer?.id || 0,killerName:killer?.name || ''})
     }
-    let remaining=0
+    let remaining=0,top=0
     for (const p of this.riders.values()) {
       if (p.team) {
         const lives=this.objective.lives[p.team-1]
@@ -540,6 +731,7 @@ export class World {
         if (!lives) p.respawnTick=0
       }
       if (p.lives) remaining++
+      if (p.kos>top) top=p.kos
       if (p.respawnTick && this.tick>=p.respawnTick) this.spawn(p)
       // Anchor the first visible segment precisely where the shield ended.
       // A join snapshot at this tick must never draw the protected path.
@@ -553,40 +745,97 @@ export class World {
       if (this.tick>=this.duelEnd) this.finishDuels()
       else if (this.running.some(p=>p.crash && !p.lives)) this.match()
     }
+    const target=this.objective ? Math.max(...this.teamKills)>=TEAM_TARGET : top>=SOLO_TARGET
     const knockout=this.objective ? this.objective.lives.includes(0) : this.riders.size>1 && remaining<=1
-    if (knockout || this.tick>=this.roundEnd) this.finishHeat()
+    if (target || knockout) this.finishHeat()
+    else if (this.tick>=this.roundEnd) this.finishMatch()
+  }
+  totals() {
+    return this.objective ? this.pastScores.map((n,i)=>n+this.objective.scores[i]) : [0,0]
   }
   finishHeat() {
     if (this.result) return
+    let team=0,winner=null
+    const all=[...this.riders.values()]
     if (this.objective) {
       const {scores,lives}=this.objective
-      const [a,b]=lives.includes(0) ? lives : scores
-      const team=a===b ? 0 : a>b ? 1 : 2
-      this.result={type:'winner',team,id:0,name:team?'Team '+team:'Draw',
-        kos:team?scores[team-1]:scores[0],scores:scores.slice()}
+      const [a,b]=Math.max(...this.teamKills)>=TEAM_TARGET ? this.teamKills : lives.includes(0) ? lives : scores
+      team=a===b ? 0 : a>b ? 1 : 2
+      if (team) {
+        this.roundWins[team-1]++
+        for (const p of all) if (p.team===team) p.roundWins++
+      }
     } else {
-      const active=[...this.riders.values()].filter(p=>p.lives>0)
-      active.sort((a,b)=>b.lives-a.lives || b.kos-a.kos)
-      const [p,q]=active
-      this.result=!p || (q && p.lives===q.lives && p.kos===q.kos) ?
-        {type:'winner',id:0,team:0,name:'Draw',kos:p?.kos||0} :
-        {type:'winner',id:p.id,name:p.name,color:p.color,kos:p.kos}
+      const target=all.some(p=>p.kos>=SOLO_TARGET)
+      const candidates=target ? all : all.filter(p=>p.lives)
+      const [a,b]=candidates.sort((a,b)=>target ? byScore(a,b) : b.lives-a.lives || byScore(a,b))
+      if (a && (!b || a.lives!==b.lives || a.kos!==b.kos)) {
+        winner=a
+        winner.roundWins++
+      }
     }
-    for(const p of this.riders.values()) this.freeze(p)
-    this.restartAt=this.tick+BREAK*this.hz
-    this.changes.events.push(this.result)
+    if (this.tick>=this.roundEnd) {this.finishMatch();return}
+    this.showResult('round',team,winner)
+  }
+  finishMatch() {
+    if (this.result?.phase==='podium') return
+    let team=0,winner=null
+    if (this.objective) {
+      const scores=this.totals()
+      const diff=this.roundWins[0]-this.roundWins[1] || scores[0]-scores[1] || this.matchKills[0]-this.matchKills[1]
+      team=diff>0 ? 1 : diff<0 ? 2 : 0
+    } else {
+      const [a,b]=[...this.riders.values()].sort((a,b)=>b.roundWins-a.roundWins || byMerit(a,b))
+      if (a && (!b || a.roundWins!==b.roundWins || a.matchKos!==b.matchKos || a.matchDeaths!==b.matchDeaths)) winner=a
+    }
+    this.showResult('podium',team,winner)
+  }
+  showResult(phase,team,winner) {
+    const final=phase==='podium'
+    const all=[...this.riders.values()].sort(byMerit)
+    if (!this.result) {
+      if (this.ranked && this.tick<this.duelEnd && all.some(p=>p.rivalId && this.tick-p.pairedAt>=this.hz*5))
+        this.finishDuels()
+      for (const p of all) this.freeze(p)
+    }
+    const name=winner?.name || (team?'Team '+team:'Draw')
+    const scores=final ? this.totals() : this.objective?.scores.slice() || [0,0]
+    const kos=winner ? (final ? winner.matchKos : winner.kos) : team ? (final ? this.matchKills : this.teamKills)[team-1] : 0
+    const event={type:final?'winner':'round',phase,round:this.round,id:winner?.id || 0,team,name,color:winner?.color,kos,scores}
+    this.changes.events.push(event)
+    const standings=all.map(standing)
+    this.result={...event,standings,podium:standings.slice(0,3),replay:final ? all[0]?.best?.clip || null : null}
+    this.restartAt=final ? this.tick+PODIUM*this.hz : Math.min(this.roundEnd,this.tick+BREAK*this.hz)
+    this.resultSent=false
   }
   resetRound() {
+    if (this.result?.phase==='podium') {
+      this.roundEnd=this.tick+HEAT*this.hz
+      beginMatch(this)
+      this.round=1
+      this.roundWins=[0,0]
+      this.matchKills=[0,0]
+      this.pastScores=[0,0]
+      for (const p of this.riders.values()) {
+        p.matchKos=p.matchDeaths=p.roundWins=0
+        p.best=null
+      }
+    } else {
+      this.round++
+      this.pastScores=this.totals()
+    }
+    this.teamKills=[0,0]
+    this.tape.length=0
+    this.combat=new Combat()
     this.result=null
     this.restartAt=0
-    this.roundEnd=this.tick+HEAT*this.hz
     this.history=[]
     this.changes.lines=[]
     this.owners.fill(0)
     this.vacancies.length=0
     this.setupObjective()
     for (const p of this.riders.values()) {
-      p.kos=p.deaths=0
+      p.kos=p.deaths=p.fireReady=p.blockReady=0
       p.lives=p.team?TEAM_LIVES:LIVES
       p.cells.length=0
       p.substitute=false
@@ -601,18 +850,26 @@ export class World {
     const {tick,size,roundEnd,duelEnd,objective,result,restartAt}=this
     const lives={}
     for(const p of this.riders.values()) lives[p.id]=[p.lives,p.respawnTick]
-    const base={tick,size,roundEnd,duelEnd,objective,result,restartAt,lives}
+    const base={tick,size,roundEnd,duelEnd,objective,restartAt,lives,round:this.round}
+    matchPacket(this,base,id)
+    if (this.combat.blocks.length) base.blocks=this.combat.snapshot()
+    if (objective) Object.assign(base,{teamKills:this.teamKills.slice(),roundWins:this.roundWins.slice(),
+      matchKills:this.matchKills.slice(),matchScores:this.totals()})
+    // A clip travels once per socket on transition or in a late join's
+    // full snapshot. Intermission heartbeats never repeat the heavy payload.
+    if (!result || id || !this.resultSent) base.result=result
     if(id) {
       const all=[...this.riders.values()]
       return {...base,id,add:all.map(identity),remove:[],moves:all.map(motion),lines:this.history.slice(),events:[],clears:[]}
     }
+    if (result) this.resultSent=true
     const d={...base,...this.changes,moves:Array.from(this.dirty,motion)}
     this.dirty.clear()
     this.changes=fresh()
     return d
   }
   status() {
-    return {mode:this.mode,speed:this.hz,humans:this.humans,bots:this.riders.size-this.humans,capacity:CAPACITY,
-      remaining:this.result?0:Math.max(0,Math.ceil((this.roundEnd-this.tick)/this.hz)),size:this.size}
+    return {mode:this.mode,speed:this.hz,humans:this.humans,bots:this.riders.size-this.humans,capacity:this.capacity,
+      remaining:Math.min(HEAT,Math.max(0,Math.ceil((this.roundEnd-this.tick)/this.hz))),size:this.size}
   }
 }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { World, tune, tier, CAPACITY, HZ, SHIELD, BOOST_TIME, RECHARGE, HEAT, MIN_RIDERS, RESPAWN, BREAK, LIVES, TEAM_LIVES, MODES } from '../src/sim.js'
+import { World, tune, tier, CAPACITY, HZ, SHIELD, BOOST_TIME, RECHARGE, HEAT, MIN_RIDERS, RESPAWN, BREAK, PODIUM, LIVES, TEAM_LIVES, MODES } from '../src/sim.js'
 import { View, Game } from '../src/net.js'
 
 function rider(w,x,z,dir=0) {
@@ -100,16 +100,16 @@ test('disconnect removes a trail from collision memory and the network journal',
 })
 test('heat restarts without removing players and reports the winner once',()=>{
   const w=new World(), p=rider(w,0,0), q=rider(w,20,20)
-  q.kos=10
+  q.kos=q.matchKos=4
   w.roundEnd=2
   step(w,2)
   assert.equal(w.riders.size,2)
-  assert.equal(w.restartAt,BREAK*HZ+2)
+  assert.equal(w.restartAt,PODIUM*HZ+2)
   const e=w.packet().events[0]
-  assert.deepEqual([e.type,e.id,e.kos],['winner',q.id,10])
+  assert.deepEqual([e.type,e.id,e.kos],['winner',q.id,4])
   assert.equal(w.packet().events.length,0)
   const pos=p.x
-  step(w,BREAK*HZ-1)
+  step(w,PODIUM*HZ-1)
   assert.equal(w.result.id,q.id);assert.equal(p.x,pos)
   w.step()
   assert.equal(w.roundEnd,w.tick+HEAT*HZ)
@@ -153,13 +153,20 @@ test('journal extrapolates exact rider positions through boosts, deaths, relaunc
     for (const l of f.trails) assert.ok(l.life>0 && l.life<=1 && (l.x===l.x2 || l.z===l.z2))
   }
 })
-test('practice starts with active traffic and input response before a network tick',()=>{
+test('practice votes first, then responds to input before a network tick',()=>{
   const game = new Game({name:'Pilot',color:5,offline:true})
-  const f = game.frame(), dir=f.me.dir
+  const f = game.frame()
   assert.equal(f.me.color,5)
   assert.equal(f.status,'practice')
   assert.equal(f.players.length,MIN_RIDERS)
   assert.equal(f.me.lives,LIVES)
+  assert.equal(f.pregame.phase,'vote')
+  assert.equal(game.input('right'),false)
+  assert.equal(game.vote(f.pregame.choices[0]),true)
+  assert.equal(game.frame().pregame.votes[f.me.id],f.pregame.choices[0])
+  step(game.local,game.local.startAt-game.local.tick)
+  game.view.apply(game.local.packet(),game.localClock)
+  const dir=game.frame().me.dir
   assert.ok(game.input('right'))
   assert.equal(game.frame().me.dir,(dir+1)%4)
   game.close()
@@ -236,6 +243,9 @@ test('all paces have the same wall-clock heat length and their own movement spee
     assert.equal(p.z,-hz)
     assert.equal(w.status().remaining,179)
     const game=new Game({mode,offline:true})
+    assert.equal(game.frame().me.speed,0)
+    step(game.local,game.local.startAt-game.local.tick)
+    game.view.apply(game.local.packet(),game.localClock)
     const f=game.frame()
     assert.equal(f.mode,mode)
     assert.equal(f.me.speed,hz)
@@ -460,15 +470,16 @@ test('flag stealing requires no protection, delivery requires home flag, crash a
   assert.equal(o.flags[1].x,o.zones[1].x)
 })
 
-test('team war never rewards friendly crashes and heat winners carry team and scores',()=>{
+test('team war clears friendly walls and counts enemy collisions for the round',()=>{
   for (const team of [1,2]) {
     const w=new World('war'),a=rider(w,-3,0,1),b=rider(w,0,5)
     a.team=1;b.team=team
     step(w,5)
     assert.equal(a.kos,team===1?0:1)
+    assert.equal(b.deaths,team===1?0:1)
     assert.equal(w.objective.scores[0],a.kos)
     w.finishHeat()
-    const e=w.packet().events.find(e=>e.type==='winner')
+    const e=w.packet().events.find(e=>e.type==='round')
     assert.equal(e.team,team===1?0:1)
     assert.deepEqual(e.scores,[team===1?0:1,0])
     step(w,BREAK*HZ)
@@ -535,7 +546,7 @@ test('fourth death eliminates, freezes projection and resets every seat after th
   w.step()
   const data=w.packet()
   assert.equal(data.result.id,b.id)
-  assert.equal(data.events.filter(e=>e.type==='winner').length,1)
+  assert.equal(data.events.filter(e=>e.type==='round').length,1)
   assert.deepEqual(data.lives[a.id],[0,0])
   v.apply(data,1000/HZ)
   let f=v.frame(200,'live',10)

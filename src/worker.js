@@ -39,7 +39,7 @@ export default {
     }
     if(!Object.hasOwn(assets,path))return new Response('Not found',{status:404})
     const [type,data,tag]=assets[path]
-    const headers={...common,'Content-Type':type,'Cache-Control':path==='/'?'no-cache':'public,max-age=0,must-revalidate','ETag':tag,'Vary':'Accept-Encoding'}
+    const headers={...common,'Content-Type':type,'Cache-Control':path==='/'?'no-store':'public,max-age=0,must-revalidate','ETag':tag,'Vary':'Accept-Encoding'}
     const socketOrigin=(url.protocol==='https:'?'wss://':'ws://')+url.host
     headers['Content-Security-Policy']=common['Content-Security-Policy'].replace("connect-src 'self'", "connect-src 'self' "+socketOrigin)
     if(req.headers.get('If-None-Match')===tag)return new Response(null,{status:304,headers})

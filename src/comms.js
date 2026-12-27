@@ -1,3 +1,4 @@
+import {MAPS} from './prematch.js'
 // World text is public. Clan traffic is encrypted on the device before it
 // leaves for the ephemeral relay. Personal conversations use Social/WebRTC.
 const utf=new TextEncoder(), fromUtf=new TextDecoder()
@@ -59,7 +60,10 @@ export function comms({profile,modes,names,privateChat,join,manage,canJoin}){
     }
     if(invitation){
       const i=invitation
-      const msg=el('span',names[modes.indexOf(i.mode)]+' · '+(i.rank==='Any'?'All ranks':i.rank))
+      const seats=[2,4,6].includes(i.capacity)?i.capacity:6
+      const cap=modes.indexOf(i.mode)>=5?seats/2+'v'+seats/2:seats+' riders'
+      const stage=Number.isInteger(i.map)&&MAPS[i.map]?MAPS[i.map].name:'Vote'
+      const msg=el('span',[names[modes.indexOf(i.mode)],cap,stage,i.rank==='Any'?'All ranks':i.rank].join(' · '))
       const b=el('button',own?'Your room':'Join room','smallBtn join')
       b.disabled=own
       b.onclick=()=>{

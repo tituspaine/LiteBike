@@ -1,4 +1,4 @@
-// LIGHT BIKE • R-07. Dimensions are in arena units. The longitudinal drawing
+// Biker Lite • R-07. Dimensions are in arena units. The longitudinal drawing
 // coordinates below are [station along Z, height, distance from centerline].
 import * as T from 'three';
 
@@ -15,31 +15,50 @@ const finish = {
   paint: ['white',.38,.32], neon: ['white'], white: ['#deffff'],
   brake: ['#ff142d'], black: ['#090a0d'], inlay: ['#a6b9cc']
 };
-function build(detail,config=0) {
+const raceColors=Object.fromEntries(Object.entries(finish).map(([name,[base]])=>[name,new T.Color(base)]));
+function build(detail,config=0,suited=true) {
   const batches = new Map();
   let side = 1, axle = 0;
   function V([z,y,x=0]) { return new T.Vector3(side*x,y,z); }
-  function part(name,g) {
-    let type = name;
-    if (!detail) {
-      type = name==='neon'||name==='paint' ? 'neon' : finish[name].length===1 ? 'lamp' : 'body';
-    }
-    const key = (detail ? axle : 0) + ':' + type;
-    if (!batches.has(key)) batches.set(key, {type, axle:detail?axle:0, p:[],n:[],c:[]});
-    const dest = batches.get(key);
-    if (!g.attributes.normal) g.computeVertexNormals();
-    if (g.index) g = g.toNonIndexed();
-    const p=g.attributes.position.array,n=g.attributes.normal.array;
-    for(let i=0;i<p.length;i++) {dest.p.push(p[i]);dest.n.push(n[i]);}
-    if(!detail) {
-      let col=new T.Color(finish[name][0]);
-      for(let j=0;j<p.length;j+=3) dest.c.push(col.r,col.g,col.b);
-    }
+  // Keep the original vertex indices from each shape. The high resolution
+  // showroom groups by finish and axle, racing groups by interchangeable part.
+  function batch(name) {
+    const key=detail ? axle+':'+name : 'race';
+    if(!batches.has(key)) batches.set(key,{type:detail?name:key,axle:detail?axle:0,p:[],n:[],c:[],indices:[]});
+    return batches.get(key);
   }
-  function triangles(m,vs) {
-    const g=new T.BufferGeometry();
-    g.setAttribute('position',new T.Float32BufferAttribute(vs.flatMap(v=>v.toArray()),3));
-    part(m,g);
+  function part(name,g) {
+    const dest=batch(name), offset=dest.p.length/3;
+    if(!g.attributes.normal)g.computeVertexNormals();
+    const p=g.attributes.position.array,n=g.attributes.normal.array;
+    for(let i=0;i<p.length;i+=3) {
+      dest.p.push(p[i],p[i+1],p[i+2]);
+      dest.n.push(n[i],n[i+1],n[i+2]);
+    }
+    if(g.index) {
+      const ids=g.index.array;
+      for(let i=0;i<ids.length;i++)dest.indices.push(offset+ids[i]);
+    } else {
+      for(let i=0;i<p.length/3;i++)dest.indices.push(offset+i);
+    }
+    if(!detail)paintVertices(dest,name,p.length/3);
+  }
+  function paintVertices(dest,name,count){
+    const col=raceColors[name];
+    const kind=name==='neon'?3:name==='paint'?2:finish[name].length===1?1:0;
+    for(let i=0;i<count;i++)dest.c.push(col.r,col.g,col.b,kind+4*axle);
+  }
+  const normal=new T.Vector3(), edge=new T.Vector3();
+  function triangles(name,vs) {
+    const dest=batch(name);
+    for(let i=0;i<vs.length;i+=3){
+      const a=vs[i],b=vs[i+1],c=vs[i+2],index=dest.p.length/3;
+      normal.subVectors(b,a).cross(edge.subVectors(c,a)).normalize();
+      dest.p.push(a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z);
+      dest.indices.push(index,index+1,index+2);
+      for(let j=0;j<3;j++)dest.n.push(normal.x,normal.y,normal.z);
+    }
+    if(!detail)paintVertices(dest,name,vs.length);
   }
   function band(m,rowA,rowB) {
     const vs=[];
@@ -275,7 +294,21 @@ function build(detail,config=0) {
     axle=back?2:1;
     if (!detail) {
       lathe('rubber',z,cy,[[-w,r-.045],[-w,r+.056],[-w*.55,R],[w*.55,R],[w,r+.056],[w,r-.045],[-w,r-.045]],n);
-      for(side of [-1,1]) ring('neon',z,cy,w,r,.036,14);
+      for(side of [-1,1]) {
+        ring('neon',z,cy,w,r,.031,14);
+        for(let k=0;k<4;k++){
+          const t=k*PI/2, v=(a,radius)=>V([z+Math.sin(a)*radius,cy+Math.cos(a)*radius,w+.002]);
+          band('alloy',[v(t,r+.03),v(t+.28,r+.03)],[v(t,r+.049),v(t+.28,r+.049)]);
+        }
+      }
+      // A bright moving herringbone on the rear tyre reads in chase view.
+      if(back) for(let j=0;j<n;j++){
+        const a=j*TAU/n;
+        const groove=(t,x)=>new T.Vector3(x*w,cy+(R+.003)*Math.cos(t),z+(R+.003)*Math.sin(t));
+        for(const sign of [-1,1]) band(j%4===0?'neon':'tread',
+          [groove(a,0),groove(a+.055,sign*.54)],
+          [groove(a+.025,0),groove(a+.082,sign*.54)]);
+      }
       continue;
     }
     const prof=[[0,R],[w*.38,R-.007],[w*.66,R-.021],[w*.86,R-.053],[w*.97,R-.089],[w,r+.008],[w*.95,r-.015]];
@@ -402,6 +435,7 @@ function build(detail,config=0) {
       rod('brake',[1.56,1.394,.126],[1.46,1.371,.263],.012);
     }
   }
+  if(suited){
   // Tucked rider. The helmet visor, rear spine and arm plates carry the livery.
   side=1;
   bulb('textile',[.474,1.114],.294,.186,.299,-.11);
@@ -431,6 +465,17 @@ function build(detail,config=0) {
   helmetPanel('ceramic',[[1.421,.135,.243,.044,.015],[1.468,.201,.31,.138,.02],cheek,brow,[1.777,.22,.211,.203],[1.841,.143,.123,.15],[1.868,.074,.051,.077],[1.872,.001,.001,.001]]);
   helmetPanel('visor',[[1.574,.25,.319,.211,.031],[1.626,.26,.329,.225,.022],[1.693,.26,.298,.234],[1.724,.249,.272,.229,-.014]],1.72);
   helmetPanel('neon',[[1.722,.252,.273,.231,-.014],[1.738,.25,.261,.224,-.013]],1.95);
+  if(!detail){
+    helmetPanel('neon',[[1.635,.256,.32,.222],[1.662,.259,.315,.228]],.94,PI);
+    rod('neon',[.008,1.677],[.451,1.408],.026);
+    for(side of [-1,1]){
+      rod('paint',[-.083,1.569,.29],[.074,1.404,.449],.041);
+      rod('brake',[1.592,1.425,.013],[1.582,1.465,.227],.043,.035);
+      rod('steel',[.908,1.028,.296],[1.505,1.276,.322],.077,.113,6);
+      rod('neon',[1.505,1.277,.322],[1.556,1.305,.323],.089,.073,6);
+      rod('white',[1.546,1.302,.323],[1.566,1.315,.323],.042,.035,5);
+    }
+  }
   if (detail) {
     helmetPanel('black',[[1.56,.248,.317,.208,.036],[1.579,.251,.319,.212,.031]],1.72);
     helmetPanel('glass',[[1.734,.251,.268,.225,-.014],[1.764,.231,.245,.212,-.014]],2.06);
@@ -495,12 +540,14 @@ function build(detail,config=0) {
     }
   }
   }
+  }
   // Merge all like finishes once. Instances share the immutable vertex buffers.
-  return Array.from(batches.values(),({type,axle,p,n,c})=>{
+  return Array.from(batches.values(),({type,axle,p,n,c,indices})=>{
     const g=new T.BufferGeometry();
     g.setAttribute('position',new T.Float32BufferAttribute(p,3));
     g.setAttribute('normal',new T.Float32BufferAttribute(n,3));
-    if(c.length)g.setAttribute('color',new T.Float32BufferAttribute(c,3));
+    g.setIndex(indices);
+    if(c.length)g.setAttribute('surface',new T.Float32BufferAttribute(c,4));
     if(axle===3)g.translate(0,-.739,.467);
     else if(axle) g.translate(0,axle===2?-.662:-.607,axle===2?-1.34:1.38);
     g.computeBoundingSphere();
@@ -541,6 +588,7 @@ function addLamps(bike,mats) {
   }
   const light={transparent:true,depthWrite:false,toneMapped:false,blending:T.AdditiveBlending};
   mats.spill=new T.MeshBasicMaterial({...light,side:T.DoubleSide,vertexColors:true});
+  mats.spill.forceSinglePass=true;
   bike.add(new T.Mesh(glowGeometry,mats.spill));
   mats.rear=new T.SpriteMaterial({...light,map:softLight,color:0xff242f});
   mats.front=new T.SpriteMaterial({...light,map:softLight,color:0xc8f8ff});
@@ -555,13 +603,118 @@ function addLamps(bike,mats) {
   }
 }
 
+function raceFrame(id) {
+  const key='race'+id;
+  if(!frames.has(key))frames.set(key,build(false,id)[0].g);
+  return frames.get(key);
+}
+
+// One cheap shader covers all paint, emitters and trim. The fourth surface
+// component packs the livery and axle. Moving the wheels in the vertex stage
+// preserves their animation without a separate mesh per material and axle.
+function racingBike(color) {
+  const bike=new T.Group(), paint=new T.Color(color), angle=new T.Vector3();
+  const sine=new T.Vector3(), cosine=new T.Vector3(1,1,1);
+  const material=new T.ShaderMaterial({
+    uniforms:{paint:{value:paint},sine:{value:sine},cosine:{value:cosine}},
+    side:T.DoubleSide,
+    vertexShader:`
+      attribute vec4 surface;
+      uniform vec3 paint,sine,cosine;
+      varying vec3 tint;
+      void main() {
+        float axle=floor(surface.a*.25);
+        float kind=surface.a-axle*4.;
+        vec3 p=position,n=normal;
+        if(axle>0.){
+          vec2 center=axle==1.?vec2(.607,-1.38):axle==2.?vec2(.662,1.34):vec2(.739,-.467);
+          int rotor=int(axle)-1;
+          float ca=cosine[rotor],sa=sine[rotor];
+          mat2 spin=mat2(ca,sa,-sa,ca);
+          p.yz=spin*(p.yz-center)+center;
+          n.yz=spin*n.yz;
+        }
+        vec4 v=modelViewMatrix*vec4(p,1.);
+        vec3 N=normalMatrix*n;
+        vec3 V=normalize(-v.xyz);
+        if(dot(N,V)<0.)N=-N;
+        float key=max(0.,dot(N,vec3(-.48,.76,.43)));
+        float rim=1.-clamp(dot(N,V),0.,1.);
+        // Studio strips on both flanks and a narrow sunset reflection.
+        vec3 env=reflect(-V,N);
+        float strip=pow(max(0.,dot(env,vec3(.65,.706,.28))),24.);
+        float edge=pow(max(0.,dot(env,vec3(-.69,.49,.53))),16.);
+        float sky=1.-smoothstep(.0,.21,abs(env.y-.32));
+        vec3 base=kind>=2.?paint:surface.rgb;
+        vec3 lit=base*(.29+key*1.22)+vec3(.09,.132,.27)*rim*rim*rim
+          +vec3(.84,.88,1.)*strip+vec3(.78,.45,.32)*edge
+          +vec3(.115,.076,.18)*sky*sky;
+        tint=kind==1.||kind==3.?base:kind==2.?mix(lit,base,.51):lit;
+        gl_Position=projectionMatrix*v;
+      }
+    `,
+    fragmentShader:`
+      varying vec3 tint;
+      void main(){
+        gl_FragColor=vec4(tint,1.);
+        #include <colorspace_fragment>
+      }
+    `
+  });
+  const meshes=[new T.Mesh(raceFrame(0),material)], slots=[0,0];
+  bike.add(meshes[0]);
+  bike.userData.mounted=on=>{
+    if(!on&&!frames.has('parked'))frames.set('parked',build(false,0,false)[0].g);
+    meshes[0].geometry=on?raceFrame(0):frames.get('parked');
+  };
+  function swap(slot,id){
+    if(slots[slot]===id)return;
+    if(slots[slot])bike.remove(meshes[slots[slot]]);
+    if(id)bike.add(meshes[id]||=(new T.Mesh(raceFrame(id),material)));
+    slots[slot]=id;
+  }
+  bike.userData.configure=(model=0,kit=0)=>{
+    swap(0,model===4?7:model&3);
+    swap(1,kit&3?(kit&3)+3:0);
+  };
+  bike.userData.tint=cssColor=>paint.set(cssColor);
+  bike.userData.update=(dt=0,speed=0)=>{
+    angle.x=(angle.x-dt*speed/.595)%TAU;
+    angle.y=(angle.y-dt*speed/.65)%TAU;
+    angle.z=(angle.z-dt*(1.77+speed*.089))%TAU;
+    sine.set(Math.sin(angle.x),Math.sin(angle.y),Math.sin(angle.z));
+    cosine.set(Math.cos(angle.x),Math.cos(angle.y),Math.cos(angle.z));
+  };
+  return bike;
+}
+
+let warming=false;
+function warmFrames(){
+  if(warming||typeof window==='undefined')return;
+  warming=true;
+  let next=0;
+  function step(){
+    if(next>=8)return;
+    raceFrame(next++);
+    schedule();
+  }
+  function schedule(){
+    if(window.requestIdleCallback)window.requestIdleCallback(step,{timeout:650});
+    else setTimeout(step,95);
+  }
+  schedule();
+}
+
 export function makeBike(color='#c2ff36',detail=true) {
-  if(!frames.has(detail))frames.set(detail,build(detail));
-  const bike=new T.Group(),wheels=[], mats={};
+  if(!detail)return racingBike(color);
+  warmFrames();
+  if(!frames.has(true))frames.set(true,build(true));
+  const bike=new T.Group(),wheels=[],mats={};
+  let racer, racing=false, chassis=0, upgrade=0;
   function makePart({g,type,axle}) {
     if(!mats[type]) {
-      const [base,metalness,roughness]=finish[type]||(type==='body'?['white',.4,.4]:['white']);
-      const props={color:base,vertexColors:!detail,side:T.DoubleSide};
+      const [base,metalness,roughness]=finish[type];
+      const props={color:base,side:T.DoubleSide};
       mats[type]=metalness==null?new T.MeshBasicMaterial({...props,toneMapped:false}):
         new T.MeshStandardMaterial({...props,metalness,roughness});
     }
@@ -574,10 +727,10 @@ export function makeBike(color='#c2ff36',detail=true) {
       item.position.set(0,axle===2?.662:.607,axle===2?1.34:-1.38);
       wheels.push([item,axle===2?.65:.595]);
     }
-    item.castShadow=detail;item.receiveShadow=false;
+    item.castShadow=true;item.receiveShadow=false;
     return item;
   }
-  for(const data of frames.get(detail)) bike.add(makePart(data));
+  for(const data of frames.get(true)) bike.add(makePart(data));
   // Bounded per-instance object pool. All geometry is shared across riders.
   const options=[], active=[0,0];
   function swap(slot,id) {
@@ -585,8 +738,8 @@ export function makeBike(color='#c2ff36',detail=true) {
     if(active[slot])bike.remove(...options[active[slot]]);
     if(id) {
       if(!options[id]){
-        const key=(detail?8:0)+id;
-        if(!frames.has(key))frames.set(key,build(detail,id));
+        const key='dock'+id;
+        if(!frames.has(key))frames.set(key,build(true,id));
         options[id]=frames.get(key).map(makePart);
       }
       bike.add(...options[id]);
@@ -594,11 +747,28 @@ export function makeBike(color='#c2ff36',detail=true) {
     active[slot]=id;
   }
   bike.userData.configure=(model=0,kit=0)=>{
+    chassis=model;upgrade=kit;
+    if(racing)return racer.userData.configure(model,kit);
     swap(0,model===4?7:model&3);
     swap(1,kit&3?(kit&3)+3:0);
   };
-  if(detail)addLamps(bike,mats);
+  addLamps(bike,mats);
+  bike.userData.race=(active=false)=>{
+    if(active===racing)return;
+    racing=active;
+    if(active){
+      racer ||= racingBike(mats.neon.color);
+      racer.userData.configure(chassis,upgrade);
+      for(const obj of bike.children)obj.visible=false;
+      bike.add(racer);
+    }else{
+      bike.remove(racer);
+      for(const obj of bike.children)obj.visible=true;
+      bike.userData.configure(chassis,upgrade);
+    }
+  };
   bike.userData.tint=cssColor=>{
+    racer?.userData.tint(cssColor);
     mats.neon.color.set(cssColor);
     if(mats.paint){
       mats.spill.color.set(cssColor);
@@ -608,6 +778,7 @@ export function makeBike(color='#c2ff36',detail=true) {
   };
   bike.userData.tint(color);
   bike.userData.update=(dt=0,speed=0)=>{
+    if(racing)return racer.userData.update(dt,speed);
     for (const [m,r] of wheels) m.rotation.x=(m.rotation.x-dt*(r?speed/r:1.77+speed*.089))%TAU;
   };
   return bike;

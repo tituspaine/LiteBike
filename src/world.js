@@ -217,9 +217,14 @@ vec3 skyLight(float a,float h){
 const skyFragment=atm+/*glsl*/ `
 varying vec3 vDir;
 void main(){
+  #ifdef BAKE_SKY
+  float a=vDir.x*3.14159265;
+  float h=(vDir.y+1.)*.26315789;
+  #else
   vec3 ray = normalize(vDir);
   float a = angle(ray.xz);
   float h = (ray.y/max(.0001,length(ray.xz)) - base)/scaleY;
+  #endif
   vec2 uv = vec2(a,h);
   vec3 col=skyLight(a,h);
   // Fine constellations fade out through the lower atmosphere.
@@ -228,7 +233,9 @@ void main(){
   float spark = (1.-smoothstep(.01,.31,length(fract(stars)-.5)))*smoothstep(.989,1.,n);
   col+=vec3(.62,.78,1.)*spark*smoothstep(.115,.285,h);
   vec2 sun=uv-vec2(.012,.135);
+  #ifndef BAKE_SKY
   sun.x/=min(1.35,scaleY);
+  #endif
   float r=length(sun);
   col+=vec3(1.,.425,.15)*.565*exp(-9.5*r);
   col+=vec3(.89,.46,.22)*.34*exp(-64.*abs(r-.073));
@@ -359,6 +366,107 @@ void main(){
   gl_FragColor=vec4(col,1.);
 }`
 
+// On touch devices bake the entire skyline once per stage. The sun, city,
+// clouds and distant traffic are in one map. Reuse its filtered mip levels
+// for floor reflections, which avoids re-evaluating the sky for every pixel.
+function panorama(renderer,u){
+  const small=renderer.capabilities.maxTextureSize<4096
+  const target=new T.WebGLRenderTarget(small?2048:3072,small?192:256,{
+    depthBuffer:false,wrapS:T.RepeatWrapping,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter
+  })
+  target.texture.wrapS=T.RepeatWrapping
+  const cam=new T.Camera(), stage=new T.Scene()
+  const quad=new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
+    uniforms:u,depthTest:false,depthWrite:false,
+    vertexShader:`varying vec3 vDir;
+      void main(){vDir=vec3(position.xy,0.);gl_Position=vec4(position.xy,0.,1.);}`,
+    fragmentShader:'#define BAKE_SKY\\n'+skyFragment
+  }))
+  quad.frustumCulled=false
+  stage.add(quad)
+  let baked=-1
+  return {
+    texture:target.texture,
+    update(){
+      if(baked===u.stage.value)return
+      const old=renderer.getRenderTarget()
+      renderer.setRenderTarget(target)
+      renderer.render(stage,cam)
+      renderer.setRenderTarget(old)
+      baked=u.stage.value
+    },
+    dispose(){target.dispose();quad.geometry.dispose();quad.material.dispose()}
+  }
+}
+
+// Apply the lens adjustment on lookup, so orientation changes and entering a
+// race keep the sun round without regenerating the panorama.
+const panoramaAngle = /*glsl*/ `
+  float angleUV(float a,float scale){
+    float adjusted=mix(a/scale,a,smoothstep(.12,.57,abs(a)));
+    return .5+adjusted*.15915494;
+  }`
+const mobileSky = panoramaAngle+/*glsl*/ `
+  varying vec3 vDir;
+  uniform vec2 ahead;
+  uniform float base,scaleY;
+  uniform sampler2D panorama;
+  void main(){
+    float angle=atan(dot(vDir.xz,vec2(-ahead.y,ahead.x)),dot(vDir.xz,ahead));
+    float h=(vDir.y/max(.0001,length(vDir.xz))-base)/scaleY;
+    gl_FragColor=texture2D(panorama,vec2(angleUV(angle,scaleY),max(.003,h*1.9)));
+  }`
+
+const mobileDeck=atm+panoramaAngle+/*glsl*/ `
+  varying vec3 vPos;
+  varying vec4 vClip;
+  uniform sampler2D panorama,mirror;
+  uniform float hasMirror;
+  float gridLine(vec2 d,vec2 footprint,float width) {
+    vec2 line=1.-smoothstep(vec2(width),vec2(width)+footprint,d);
+    return max(line.x,line.y);
+  }
+  void main(){
+    vec3 ray=vPos-cameraPosition;
+    float dist=length(ray.xz);
+    float h=(base-ray.y/max(.001,dist))/scaleY;
+    if(menu>.5&&h<0.)discard;
+    vec2 p=vPos.xz;
+    vec2 lane=vec2(dot(p,vec2(-ahead.y,ahead.x)),dot(p,ahead));
+    float brush=noiseT(lane*vec2(.04,.75))-.5;
+    float fleck=noiseT(p*.16)-.5;
+    float warp=brush*.044+fleck*.023;
+    float a=angle(ray.xz);
+    vec2 uv=vec2(angleUV(a,scaleY)+warp*.015,max(.002,h*1.72+warp));
+    vec3 sheen=texture2D(panorama,uv,1.4).rgb;
+    vec3 col=palette(vec3(.048,.046,.101)+vec3(.11,.12,.18)*(brush*.28+fleck*.39)
+      +vec3(.045,.055,.10)*max(0.,1.-3.*h));
+    col+=sheen*(.46+brush*.22+fleck*.13)*mix(.42,.8,menu);
+    vec2 grid=p*(menu>.5?.13157894:.06666667)+.375*menu;
+    vec2 dd=abs(fract(grid+.5)-.5);
+    vec2 fw=max(vec2(.00001),fwidth(grid));
+    float line=gridLine(dd,fw,.00072);
+    float groove=gridLine(abs(fract(grid*4.+.5)-.5),fw*4.,.0031);
+    float facing=1.-smoothstep(9.,94.,dist);
+    col*=1.-.54*groove*facing;
+    col+=palette(vec3(.30,.34,.62))*(line+.14*gridLine(dd,fw,.005))*mix(1.,.64,menu)*(1.-smoothstep(65.,170.,dist));
+    if(menu>.5){
+      float dashes=step(.18,fract(a*23.5));
+      col+=vec3(.68,.67,1.)*(.25*exp(-215.*abs(h-.006))+dashes*exp(-1127.*abs(h-.006)));
+      if(hasMirror>.5){
+        vec2 coords=vClip.xy/vClip.w*vec2(.5,-.5)+.5+vec2(warp*.047,warp*.27);
+        vec4 bike=texture2D(mirror,coords);
+        col=mix(col,bike.rgb*.83+col*.1,bike.a*(.5+brush*.29));
+      }
+    }else{
+      float gap=abs(size-max(abs(p.x),abs(p.y)));
+      float marks=step(.47,fract(dot(p,vec2(.24))));
+      col+=vec3(1.,.19,.08)*(exp(-.29*gap)*.42+marks*exp(-5.*abs(gap-2.))*.57);
+      col=mix(col,vec3(.24,.177,.382),smoothstep(87.,342.,dist)*.86);
+    }
+    gl_FragColor=vec4(col,1.);
+  }`
+
 function makeBoundary(uniforms) {
   const g=new T.BoxGeometry(2,8,2)
   // Keep the four vertical faces only. The bottom would overlap the arena.
@@ -394,7 +502,8 @@ function makeBoundary(uniforms) {
 
 export function makeWorld(scene,renderer) {
   const low=renderer.capabilities.maxTextureSize<4096 || (navigator.deviceMemory||8)<4
-  const city=cityTexture(low), studio=studioTexture(), grain=grainTexture()
+  const mobile=low||navigator.maxTouchPoints>1||matchMedia('(pointer:coarse)').matches
+  const city=cityTexture(mobile), studio=studioTexture(), grain=grainTexture()
   scene.environment=studio
   scene.environmentIntensity=1.39
   const u={
@@ -402,20 +511,22 @@ export function makeWorld(scene,renderer) {
     stage:{value:0},size:{value:220},menu:{value:1},scaleY:{value:1},base:{value:0},
     mirror:{value:null},hasMirror:{value:0}
   }
-  const sky=new T.Mesh(new T.SphereGeometry(1170,30,18),new T.ShaderMaterial({
+  const cache=mobile?panorama(renderer,u):null
+  u.panorama={value:cache?.texture||null}
+  const sky=new T.Mesh(new T.BoxGeometry(1150,1150,1150),new T.ShaderMaterial({
     uniforms:u,side:T.BackSide,depthWrite:false,vertexShader:`
       varying vec3 vDir;
       void main(){
         vDir=position;
         gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
-      }`,fragmentShader:skyFragment
+      }`,fragmentShader:mobile?mobileSky:skyFragment
   }))
   // Draw opaque silhouettes first so depth testing skips the expensive sky
   // shader for the whole deck and most of the play view on mobile GPUs.
   sky.renderOrder=3
   sky.frustumCulled=false
   const ground=new T.Mesh(new T.PlaneGeometry(2320,2320).rotateX(-Math.PI/2),new T.ShaderMaterial({
-    uniforms:{...T.UniformsUtils.clone(T.UniformsLib.lights),...u},lights:true,
+    uniforms:mobile?u:{...T.UniformsUtils.clone(T.UniformsLib.lights),...u},lights:!mobile,
     vertexShader:`
       #include <shadowmap_pars_vertex>
       varying vec3 vPos;
@@ -428,7 +539,7 @@ export function makeWorld(scene,renderer) {
         #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
           vDirectionalShadowCoord[0]=directionalShadowMatrix[0]*world;
         #endif
-      }`,fragmentShader:groundFragment
+      }`,fragmentShader:mobile?mobileDeck:groundFragment
   }))
   ground.receiveShadow=true
   ground.frustumCulled=false
@@ -441,7 +552,7 @@ export function makeWorld(scene,renderer) {
   key.position.set(-3,7,-4)
   sunset.position.set(6,3.5,4)
   edge.position.set(-1,2,6)
-  key.castShadow=renderer.shadowMap.enabled
+  key.castShadow=!mobile&&renderer.shadowMap.enabled
   key.shadow.mapSize.setScalar(low?512:1024)
   Object.assign(key.shadow.camera,{near:.2,far:26,left:-7,right:7,top:7,bottom:-7})
   key.shadow.camera.updateProjectionMatrix()
@@ -463,7 +574,8 @@ export function makeWorld(scene,renderer) {
   const key2=key.clone()
   key2.castShadow=false
   mirrored.add(key2)
-  let rt=null, hero=null, last=-1
+  let rt=null, hero=null, last=-1, paint, lastColor=-1, lastStage=-1
+  const lastTransform=new T.Matrix4(),lastProjection=new T.Matrix4()
   function reflect(group) {
     hero=group
     u.hasMirror.value=0
@@ -476,16 +588,25 @@ export function makeWorld(scene,renderer) {
       mirrored.add(mesh)
       reflectionPairs.push([obj,mesh])
     })
+    paint=reflectionPairs.find(([obj])=>obj.name?.endsWith(' neon'))?.[0].material?.color
     last=-1
   }
   function renderMirror(camera,t) {
     if(!hero||low)return
-    if(t>=last && t-last<.06)return
+    const color=paint?.getHex()||0
+    if(last>=0 && color===lastColor && lastStage===u.stage.value && lastProjection.equals(camera.projectionMatrix)){
+      if(lastTransform.equals(camera.matrixWorld)||t>=last&&t-last<(mobile?.23:.09)){
+        u.hasMirror.value=1
+        return
+      }
+    }
     last=t
-    const side=renderer.domElement.width<850?384:640
+    lastTransform.copy(camera.matrixWorld);lastProjection.copy(camera.projectionMatrix)
+    lastColor=color;lastStage=u.stage.value
+    const side=mobile?320:renderer.domElement.width<850?384:640
     const w=Math.ceil(Math.min(side,side*camera.aspect)), h=Math.ceil(Math.min(side,side/camera.aspect))
     if(!rt){
-      rt=new T.WebGLRenderTarget(w,h,{generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter})
+      rt=new T.WebGLRenderTarget(w,h,{generateMipmaps:!mobile,minFilter:mobile?T.LinearFilter:T.LinearMipmapLinearFilter})
       u.mirror.value=rt.texture
     }else rt.setSize(w,h)
     eye.matrixAutoUpdate=false
@@ -523,6 +644,8 @@ export function makeWorld(scene,renderer) {
     u.scaleY.value=menu?T.MathUtils.clamp(3.73/proj[5],.75,1.34):1.1
     u.time.value=t
     u.menu.value=menu?1:0
+    cache?.update()
+    sky.visible=menu||forward.y>-.99
     boundary.visible=!menu
     boundary.scale.set(size,1,size)
     if(menu){
@@ -541,7 +664,7 @@ export function makeWorld(scene,renderer) {
     scene.remove(sky,ground,boundary,key,key.target,fill,sunset,edge)
     if(scene.environment===studio)scene.environment=null
     for(const mesh of [sky,ground,boundary]){mesh.material.dispose();mesh.geometry.dispose()}
-    city.dispose();grain.dispose();studio.dispose();key.shadow.dispose();rt?.dispose()
+    cache?.dispose();city.dispose();grain.dispose();studio.dispose();key.shadow.dispose();rt?.dispose()
   }
   function setStage(i){
     u.stage.value=i

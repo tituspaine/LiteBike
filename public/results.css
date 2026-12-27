@@ -1,0 +1,106 @@
+/* The replay and podium share a centerline. Side plinths sit one step down. */
+#hud.finished :is(#map,#timing,#leftStats,#dash,#turn,#left,#right,#riderHint,#banner,#fade,#return,#camera){display:none}
+#hud.finished .rightStats,#hud.finished :is(#radio,#pings){z-index:5}
+#results{
+ position:absolute;inset:0;overflow:hidden;
+ background:radial-gradient(ellipse at 53% 50%,#252443 0%,#0c0c1d 63%,#070711 100%);
+ text-align:left;letter-spacing:.09em;isolation:isolate;z-index:2;
+ --paper:#f5f6ff;--gold:#ffe296;
+ --unit:clamp(11px,1.8dvh,19px);font-size:var(--unit);
+ --stageWidth:min(calc(100vw - var(--left) - var(--right)),168dvh,1500px);
+}
+#results:before{content:'';position:absolute;inset:49% -80% -75%;background:linear-gradient(#7c83f735 1px,transparent 1px),linear-gradient(90deg,#7c83f735 1px,transparent 1px);background-size:9dvh 9dvh;transform:perspective(44dvh) rotateX(66deg);transform-origin:center top;mask-image:linear-gradient(transparent,#000 25%,transparent 90%);z-index:-1}
+#finishHead{position:absolute;left:var(--left);top:var(--top);max-width:44%;line-height:1.12;z-index:2}
+.podium #finishHead{max-width:calc(50% - min(16.5vw,44.5dvh) - var(--left) - 1vw)}
+#endCaption,#series,#upNext,#awardLabel,.sheetHead{letter-spacing:.17em;color:#b9bedc;font-size:.96em}
+#endCaption{color:#eaebfb}
+#verdict{display:block;font-size:clamp(21px,min(3.3vw,5.8dvh),68px);font-style:italic;letter-spacing:-.035em;margin:.13em 0;overflow-wrap:anywhere;text-wrap:balance}
+#verdict.won{color:var(--lime)}
+#series{font-size:.92em;line-height:1.35}
+#finishFoot{position:absolute;bottom:var(--bottom);left:var(--left);right:var(--right);display:flex;justify-content:space-between;align-items:center;line-height:1.2}
+#summaryLine{font-size:.95em;letter-spacing:.09em}
+#upNext{position:absolute;left:50%;transform:translateX(-50%);font-style:italic;color:white;font-size:1.05em;letter-spacing:.11em;white-space:nowrap}
+#exitResults{border:1px solid #a5aed562;border-radius:5px;padding:0 1.25em;height:clamp(32px,6dvh,50px);font-size:1.1em;color:#fff;background:#121323d0}
+#exitResults:active,#exitResults:hover{background:#272940}
+#nextBar{position:absolute;bottom:0;left:0;right:0;height:max(3px,.48dvh);background:var(--lime);transform-origin:left}
+#intermission{position:absolute;inset:calc(var(--top) + max(40px,11dvh)) var(--right) calc(var(--bottom) + max(38px,7dvh)) var(--left);display:grid;grid-template-columns:43% 54%;align-items:center;justify-content:space-between;width:auto;margin:auto;max-width:1400px}
+#aces{display:flex;flex-direction:column;gap:1em;justify-content:center;height:76%;position:relative;min-width:0}
+#aces:before{content:'';position:absolute;inset:0 0 0 -40%;z-index:-1;opacity:.15;background:linear-gradient(100deg,var(--paint) 25%,transparent 95%);transform:skew(-21deg)}
+#roundAce{font-size:clamp(20px,min(4.1vw,8dvh),86px);font-style:italic;letter-spacing:-.03em;color:var(--paint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#roundLine{font-size:1.35em}
+#heatTable{align-self:stretch;display:grid;grid-template-rows:.9fr repeat(6,1fr);align-items:stretch;min-height:0;min-width:0;max-height:480px;margin:auto 0;height:100%}
+#heatTable>div{display:grid;grid-template-columns:49% 14% 19% 18%;align-items:center;border-bottom:1px solid #9ca0d030;text-align:center;gap:0}
+#heatTable span:first-child{text-align:left;padding-left:1.2em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sheetRider{position:relative;font-size:clamp(12px,2.6dvh,22px)}
+.sheetRider:before{content:'';position:absolute;left:.35em;width:.32em;height:57%;transform:skewX(-12deg);background:var(--paint)}
+.sheetRider.mine{background:#f6f5ff10;color:var(--paint)}
+#ceremony,.podium #intermission{display:none}
+.podium #ceremony{display:block}
+#film{position:absolute;top:var(--top);left:50%;transform:translateX(-50%);width:min(33vw,89dvh,740px);height:39dvh;border:1px solid #e7e9ff6b;border-radius:5px;overflow:hidden;background:#080812;box-shadow:0 .7em 3em #07061288;isolation:isolate}
+#killCam{width:100%;height:100%;display:block}
+#filmBadge,#clipCaption{position:absolute;text-transform:uppercase;line-height:1;color:#fff;font-size:.9em;letter-spacing:.14em;padding:.5em .75em;background:#08091bcd;border-radius:3px}
+#filmBadge{left:.56em;top:.56em;font-style:italic}
+#filmBadge:before{content:'';display:inline-block;border-left:.65em solid #ff4470;border-block:.41em solid transparent;margin-right:.6em}
+#clipCaption{bottom:.52em;right:.55em}
+#steps{position:absolute;left:50%;transform:translateX(-50%);width:var(--stageWidth);bottom:calc(var(--bottom) + max(39px,8dvh));height:36dvh;display:grid;grid-template-columns:31.6% 35% 31.6%;gap:.9%;align-items:end}
+.step{position:relative;mix-blend-mode:screen;grid-row:1;min-width:0;--medal:#c9d8f5;height:clamp(47px,13.5dvh,145px)}
+.place1{grid-column:2;--medal:var(--gold);height:clamp(66px,19.5dvh,206px)}
+.place2{grid-column:1}
+.place3{grid-column:3;--medal:#ffb28b;height:clamp(43px,11.7dvh,128px)}
+.step:before{content:'';position:absolute;bottom:100%;left:0;right:0;height:36dvh;opacity:.28;background:radial-gradient(ellipse at 50% 95%,var(--paint),transparent 65%);z-index:-1}
+.step:after{content:'';position:absolute;bottom:100%;left:0;right:0;height:1.45dvh;clip-path:polygon(5% 0,95% 0,100% 100%,0 100%);background:linear-gradient(180deg,#afb1e8ab,#1e2236);z-index:-1}
+.podiumData{height:100%;display:flex;align-items:center;justify-content:center;gap:1vw;border-top:max(.35dvh,2px) solid var(--paint);background:linear-gradient(165deg,#24263f,#101021 70%);box-shadow:inset 0 1px 0 #fff2,0 -1px .8em color-mix(in srgb,var(--paint) 25%,transparent);padding-inline:.65em}
+.placeNumber{font-size:clamp(25px,min(4.3vw,7.5dvh),85px);letter-spacing:-.05em;font-style:italic;color:var(--medal)}
+.riderMedal{min-width:0}
+.medalName{font-size:clamp(14px,min(2.2vw,3.9dvh),36px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.02em;padding-block:3px}
+.medalStats{font-size:.96em;color:#c7cbe0;white-space:nowrap;margin-top:.2em}
+.medalBike{display:block;position:absolute;bottom:calc(100% + .36dvh);left:50%;transform:translateX(-50%);height:auto;width:min(100%,42dvh);mix-blend-mode:screen}
+.place2 .medalBike{transform:translateX(-50%) scaleX(-1)}
+.place1 .medalBike{width:min(100%,44dvh)}
+.mvpTag{position:absolute;left:50%;transform:translate(-50%,-50%) skewX(-12deg);padding:.23em 1em .2em;background:var(--gold);color:#170f02;letter-spacing:.18em;text-shadow:none;z-index:1;font-size:1.04em}
+.noClip .place1 .medalBike{width:min(142%,71dvh)}
+.noClip #steps{bottom:calc(var(--bottom) + max(47px,13dvh))}
+@media (max-height:505px) and (orientation:landscape){
+ #results{--unit:clamp(10px,1.38vw,12px);--stageWidth:min(calc(100vw - var(--left) - var(--right)),226dvh)}
+ #film{width:min(33vw,89dvh);height:min(36dvh,calc(100dvh - var(--bottom) - 39px - 66px - 22dvh - var(--top) - 2dvh))}
+ .place1 .medalBike{width:min(95%,40dvh)}
+ .step .medalStats{font-size:.87em}
+ #summaryLine{max-width:36%;font-size:.9em}
+ #heatTable{width:100%}
+ .sheetHead{font-size:.84em}
+ #aces{padding-top:6dvh;gap:.65em}
+}
+@media (max-width:725px) and (orientation:landscape){
+ #results{--unit:10px}
+ #hud.finished #quick{display:none}
+ #hud.finished #sound{position:static}
+ .sheetHead{letter-spacing:.03em}
+ #verdict{font-size:18px}
+ .medalStats{letter-spacing:.02em}
+ #summaryLine{font-size:9px;letter-spacing:.04em}
+}
+@media (orientation:portrait){
+ #results{--unit:11px;--stageWidth:95vw}
+ #results #finishHead{max-width:92vw;top:calc(var(--top) + 48px)}
+ #summaryLine{max-width:65%}
+ #upNext{top:-3em}
+ #film{width:90vw;height:28dvh;top:calc(var(--top) + 125px)}
+ #steps{bottom:calc(var(--bottom) + 13dvh)}
+ .podiumData{flex-direction:column;gap:4px;padding:.5em}
+ .riderMedal{text-align:center;width:100%}
+ .medalStats{font-size:9px;letter-spacing:0}
+ #intermission{display:flex;flex-direction:column;top:calc(var(--top) + 134px);bottom:calc(var(--bottom) + 12dvh)}
+ #aces{width:100%;height:26%;gap:.5em}
+ #heatTable{height:66%}
+}
+@media(prefers-reduced-motion:no-preference){
+ #finishHead,#aces,.step{animation:rise .34s ease-out both}
+ .place2{animation-delay:.05s}.place1{animation-delay:.14s}
+ @keyframes rise{from{opacity:0;translate:0 10px}to{opacity:1;translate:0 0}}
+}
+#steps.duel{grid-template-columns:1fr 1fr;width:min(var(--stageWidth),125dvh,80vw)}
+#steps.duel .place1{grid-column:1}
+#steps.duel .place2{grid-column:2}
+#steps.duel .place2 .medalBike{transform:translateX(-50%)}
+#steps.duel .place1 .medalBike{transform:translateX(-50%) scaleX(-1)}
+#heatTable.duel{grid-template-rows:1fr 1.4fr 1.4fr;height:57%}

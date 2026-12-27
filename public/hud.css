@@ -1,0 +1,154 @@
+/* Fixed instruments hug the safe area. The road and both thumbs stay clear. */
+#hud{
+ --edge:clamp(16px,2.2vw,34px);
+ --left:max(var(--edge),calc(env(safe-area-inset-left) + 7px));
+ --right:max(var(--edge),calc(env(safe-area-inset-right) + 7px));
+ --top:max(2.7dvh,env(safe-area-inset-top),9px);
+ --bottom:max(3dvh,calc(env(safe-area-inset-bottom) + 1px),11px);
+ --unit:clamp(10px,1.34dvh,14px);
+ position:absolute;inset:0;pointer-events:none;
+ font:700 var(--unit)/1 var(--ui);letter-spacing:.09em;font-variant-numeric:tabular-nums;
+ text-shadow:0 1px 5px #040312,0 1px 2px #040312;
+ background:linear-gradient(180deg,#040616ad 0,transparent 22%,transparent 76%,#03041666);
+}
+#hud button{pointer-events:auto;touch-action:none;-webkit-tap-highlight-color:transparent}
+#leftStats,#timing,.rightStats,#map,#dash,#banner,#riderHint,.turn{position:absolute}
+#leftStats,#timing,.rightStats{top:var(--top)}
+#leftStats{left:var(--left)}
+.score,#health,#heatScore,.team,#driving,#boost,.speed{display:flex;align-items:center}
+.score{gap:.45em;letter-spacing:.11em;font-size:1.02em;color:#d9dbed}
+.score b{font-size:2.05em;color:white;letter-spacing:-.03em}
+.score svg{color:var(--accent);width:1.55em!important;height:1.55em!important;stroke-width:2.3!important}
+.score i{transform:skew(-18deg);background:#ffffff50;width:1px;height:1.4em;margin-inline:.45em}
+#health{margin-top:.46em;gap:.75em}
+#lifePips,.bar,#boost i{display:block;position:relative;background:#ffffff40;transform:skewX(-18deg);overflow:hidden}
+#lifePips{height:.65em;width:6.7em;clip-path:polygon(0 0,22% 0,22% 100%,26% 100%,26% 0,48% 0,48% 100%,52% 100%,52% 0,74% 0,74% 100%,78% 100%,78% 0,100% 0,100% 100%,0 100%)}
+#lifePips i,.bar i,#charge{display:block;width:100%;height:100%;transform-origin:left;background:var(--accent)}
+#lives{font-size:.95em;letter-spacing:.13em;white-space:nowrap}
+#hud.teamPlay #lifePips{display:none}
+#hud.teamPlay #lives:before{content:'';display:inline-block;background:var(--accent);height:.78em;width:.78em;border-radius:1px;transform:skewX(-15deg);margin-right:.6em}
+#connection{margin-top:.9em;color:#d8dbea;letter-spacing:.08em;font-size:.88em}
+#leaders{margin-top:1.65em;width:15em;font-size:1.15em}
+#leaders>div{display:flex;gap:.6em;align-items:center;margin-top:.6em}
+#leaders .bot{font-size:.7em;color:#d1cee3}
+#leaders i{width:.3em;height:.9em;transform:skew(-14deg)}
+#leaders b{margin-left:auto}
+#leaders .out{opacity:.45}
+#timing,#banner,#riderHint{left:50%;transform:translateX(-50%);text-align:center}
+#heatScore{justify-content:center;gap:.95em}
+#clock{font-size:2.45em;letter-spacing:.018em;font-weight:700}
+#match{font-size:.97em;letter-spacing:.17em;text-transform:uppercase;line-height:1.2;margin-top:.48em;color:#e3e5f6}
+.team{display:none;color:var(--side);gap:.85em;line-height:1.2}
+.teamPlay .team{display:flex}
+#awayTeam{flex-direction:row-reverse}
+.team span{font-size:1em;letter-spacing:.16em}
+.team b{font-size:2.15em}
+.team .bar{background:#ffffff30;width:6.5em;height:.45em;margin-top:.36em}
+.team .bar i{background:var(--side)}
+#homeTeam .bar i{transform-origin:right}
+#homeName:before{content:'◆ ';font-size:.74em;vertical-align:1px}
+.rightStats{right:var(--right);margin-right:-6px;top:max(0px,calc(var(--top) - 5px))}
+#driving{gap:1px}
+#driving .icon{
+ width:clamp(36px,5.4dvh,48px);height:clamp(37px,5.4dvh,48px);border:0;backdrop-filter:none;
+ background:transparent;color:#f7f8ff;box-shadow:none
+}
+#driving svg{width:20px!important;height:20px!important}
+#driving .icon:active,#driving .icon:hover{background:#ffffff1c}
+#pause{margin-left:4px;background:#10102788!important}
+#pause svg{stroke-width:2.5!important}
+#friends.pending{color:var(--lime)}
+#map{
+ bottom:var(--bottom);right:var(--right);width:clamp(76px,min(23dvh,12vw),185px);
+ aspect-ratio:1;background:#08071ac4;
+ border-radius:6px;border:1px solid #d6cfff50;box-shadow:0 2px 12px #03021338
+}
+#dash{bottom:var(--bottom);left:var(--left);min-width:13em}
+.speed{font-size:.95em;color:#dadcee;align-items:baseline;gap:.62em;font-style:italic}
+.speed strong{font-size:3.45em;letter-spacing:-.04em;color:white}
+#boost{position:relative;gap:.59em;width:100%;height:2.2em;letter-spacing:.09em;font-size:1em;color:#f1f2ff;justify-content:flex-start}
+#boost::after{content:'';position:absolute;inset:-.85em -.5em}
+#boost svg{width:1.63em!important;height:1.63em!important}
+#boost i{width:7.5em;height:.67em}
+#boost i:after{position:absolute;content:'';inset:0;background:repeating-linear-gradient(90deg,transparent 0,transparent calc(12.5% - 1.5px),#060914ed calc(12.5% - 1.5px),#060914ed 12.5%)}
+#boost.ready{color:var(--accent)}
+#alert{margin-bottom:.6em;font-size:1em;letter-spacing:.11em}
+#alert:empty,#banner:empty,#radio:empty{display:none}
+#radio{left:var(--left);bottom:calc(var(--bottom) + 9em);max-width:38vw;font-size:1.13em;line-height:1.2}
+#pings{left:auto;right:var(--right);top:calc(var(--top) + 4em);bottom:auto;max-height:calc(100dvh - var(--top) - 5em);overflow:auto;backdrop-filter:none;font-size:max(12px,1em);background:#09091afb}
+#pings button{min-height:clamp(32px,9.5dvh,42px)}
+#riderHint,#banner{line-height:1.2;font-size:1.15em;letter-spacing:.12em;width:max-content;max-width:50%;text-shadow:0 1px 4px black}
+#riderHint{bottom:var(--bottom);animation:tutor 3s both;font-size:1em;letter-spacing:.09em}
+#banner{top:calc(var(--top) + 4em);background:#0b091ccb;padding:.55em 1em;clip-path:polygon(.5em 0,100% 0,calc(100% - .5em) 100%,0 100%);font-style:italic}
+#hud .turn{opacity:0;inset:0 auto 0 0;width:8vw;background:linear-gradient(90deg,var(--accent),transparent);transition:opacity .15s}
+#hud #right{inset:0 0 0 auto;transform:rotate(180deg)}
+#hud .turn.held{opacity:.18;transition:none}
+#sessionStats,#buildInfo{font:700 12px var(--ui);letter-spacing:.07em;color:var(--lime);line-height:1.45}
+#buildInfo{font-size:10px;color:#989ab2;margin-top:12px}
+@media(max-height:650px),(max-width:980px){
+ #leaders,#connection{display:none}
+ #driving .icon{width:clamp(31px,4.35vw,41px);height:38px}
+ #match{font-size:.92em}
+ #clock{font-size:2.3em}
+ .score b{font-size:1.93em}
+ #riderHint{font-size:.9em}
+ .speed strong{font-size:3em}
+ #hud{--unit:clamp(10px,1.2vw,12px)}
+}
+@media(max-height:360px) and (orientation:landscape){
+ #hud{--unit:10px}
+ .team .bar{width:5.1em}
+ #map{width:clamp(66px,24dvh,84px)}
+ #clock{font-size:2.15em}
+ #match{font-size:.9em}
+ #banner{font-size:1.03em;top:calc(var(--top) + 4em)}
+}
+@media(max-width:724px) and (orientation:landscape){
+ #driving .icon{width:31px;height:35px}
+ #driving svg{width:18px!important;height:18px!important}
+ .team{gap:.42em}
+ .team .bar{width:4.4em}
+ #heatScore{gap:.6em}
+ #hud #sound{position:fixed;top:calc(var(--top) + 42px);right:calc(var(--right) + 36px)}
+ #quick{position:fixed;top:calc(var(--top) + 42px);right:var(--right)}
+ #pings{top:calc(var(--top) + 6.6em)}
+}
+@media(orientation:portrait){
+ #hud{--edge:13px}
+ #timing{top:calc(var(--top) + 56px)}
+ #riderHint{display:none}
+ #banner{top:calc(var(--top) + 100px);max-width:86%}
+ #driving .icon{width:32px}
+}
+@media(prefers-reduced-motion:reduce){#hud .turn.held{opacity:0}}
+
+/* The arena menu should fit above Safari's toolbar, even in a short window. */
+#info.preferences #shareResult:empty{display:none}
+@media(orientation:landscape) and (max-height:660px){
+ #info.preferences{padding:clamp(10px,3dvh,19px) clamp(14px,2.5vw,24px);width:min(92vw,820px)}
+ #info.preferences h2{font-size:clamp(20px,6dvh,26px);margin:0 0 4px}
+ #info.preferences #liveNote{font-size:13px;line-height:1.2;margin:4px 0 0}
+ #info.preferences .prefgrid{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:clamp(8px,2.9dvh,16px)}
+ #info.preferences .prefgrid button{font-size:clamp(11px,1.6vw,15px);padding:3px;min-height:clamp(36px,12dvh,50px);line-height:1.17}
+ #info.preferences #buildInfo{margin-top:7px}
+ #info.preferences #resume{height:clamp(36px,11dvh,48px);margin-top:7px}
+ #info.preferences #leave{position:absolute;bottom:clamp(10px,3dvh,19px);right:clamp(14px,2.5vw,24px);width:28%;font:700 14px var(--ui);padding:0;height:clamp(36px,11dvh,48px);border-radius:5px;border:1px solid #ddd4}
+ body.playing #info.preferences #resume{width:68%}
+ #info.preferences #sessionStats{font-size:clamp(10px,1.4vw,13px)}
+}
+@media(orientation:landscape) and (max-height:295px){
+ #info.preferences #liveNote{font-size:11px}
+ #info.preferences #buildInfo{margin-top:4px}
+ #info.preferences #sessionStats{position:absolute;top:15px;right:59px}
+}
+#hud .turn{height:auto}
+#dash:before{position:absolute;content:'';inset:-2em -3.5em -2em -3.5em;z-index:-1;background:radial-gradient(ellipse at 40% 65%,#050511a6,transparent 70%)}
+#dash{isolation:isolate}
+#roundLabel{font-size:.9em;letter-spacing:.15em;color:#e7ebfa;margin-top:.44em;white-space:nowrap}
+#hud #match{max-width:42vw}
+#hud #banner{top:calc(var(--top) + 5.4em)}
+#hud #match:empty{display:none}
+#hud #sound[aria-label="Enable sound"]{color:#ff9ba0}
+@media(orientation:landscape) and (max-width:780px){
+ #hud #roundLabel{font-size:.88em;letter-spacing:.08em}
+}

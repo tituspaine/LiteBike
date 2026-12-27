@@ -1,3 +1,6 @@
+import { MAPS } from './prematch.js'
+import { TEAM_MODES } from './sim.js'
+
 // A lobby holds only an ephemeral socket and pilot numbers. The private
 // launch ticket is used once, and never appears in a shared link or chat.
 export function staging({profile,modes,names,current,launch,invite,share,notify}){
@@ -21,11 +24,14 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
         <label>MODE<select class="pt-mode"></select></label>
         <label>TARGET RANK<select class="pt-rank"></select></label>
       </div>
-      <div class="pt-side" role="group" aria-label="Preferred side">
-        <div class="pt-caption">PREFERRED TEAM</div>
+      <div class="pt-options">
+        <label>MAP<select class="pt-map"><option value="vote">Player vote</option></select></label>
+        <label>MATCH SIZE<select class="pt-capacity"></select></label>
+      </div>
+      <div class="pt-side" role="group" aria-label="Your team">
+        <div class="pt-caption">YOUR TEAM</div>
         <div class="pt-choices"><button data-side="0">Auto</button><button data-side="1">Dawn</button><button data-side="2">Dusk</button></div>
       </div>
-      <p class="pt-policy">Anyone with the link can join. Rank is a preference.</p>
       <div class="pt-invites" hidden>
         <div class="pt-caption">INVITE RIDERS</div>
         <div class="pt-choices"><button class="pt-share">Share link</button><button class="pt-clan">Clan chat</button><button class="pt-world">World chat</button></div>
@@ -37,7 +43,8 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
         <input type="text" maxlength="320" placeholder="Paste room link or code" aria-label="Room link or code" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
         <button>Join</button>
       </form>
-      <p>Six bikes per race. Invite friends after you create a room. AI fills unused seats.</p>
+      <p>Invite riders after creating a room. AI fills open seats. Choose Clan War, Hardpoint, Frontline or Capture the Flag for team play.</p>
+      <p class="pt-policy">Anyone with the link can join. Rank is a preference.</p>
     </div>
     <div class="pt-grid" hidden>
       <div class="pt-caption">STARTING GRID <span></span></div>
@@ -54,10 +61,17 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
   document.body.append(modal)
   const el=q=>modal.querySelector(q)
   const mode=el('.pt-mode'),rank=el('.pt-rank'),action=el('.pt-action')
+  const stage=el('.pt-map'),capacity=el('.pt-capacity')
   const teams=['Auto','Dawn','Dusk']
+  for(const {id,name} of MAPS)stage.add(new Option(name,String(id)))
+  for(const size of [2,4,6])capacity.add(new Option('',String(size)))
+  const selectedMap=()=>stage.value==='vote'?null:Number(stage.value)
   const seats=Array.from({length:6},()=>{
     const row=document.createElement('li')
-    row.innerHTML='<i></i><b></b><span></span><small></small>'
+    row.innerHTML='<i></i><b></b><span></span><small></small><select hidden></select>'
+    const assignment=row.lastElementChild
+    teams.forEach((team,i)=>assignment.add(new Option(team,String(i))))
+    assignment.onchange=()=>send({type:'side',id:Number(assignment.dataset.id),side:Number(assignment.value)})
     el('ol').append(row)
     return row.children
   })
@@ -65,7 +79,7 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
   for(const r of ['Any','Bronze','Silver','Gold','Platinum','Apex'])rank.add(new Option(r,r))
   let socket=null, state=null, code='',kind='private',side=0, timer, pulse, pending=false
   const valid=/^[a-f0-9]{32}$/
-  const teamMode=()=>['hardpoint','frontline','ctf','war'].includes(mode.value)
+  const teamMode=()=>TEAM_MODES.includes(mode.value)
   const roomLink=()=>location.origin+'/#party='+code
   function message(text,warning=false){
     const n=el('.pt-status')
@@ -88,12 +102,22 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
     if(live){
       kind=state.kind
       mode.value=state.mode;rank.value=state.rank
+      stage.value=state.map??'vote'
+      capacity.value=state.capacity
       side=me?.side||0
     }
     const clan=kind==='clan'
-    const team=teamMode()
+    const team=teamMode(),total=Number(capacity.value)
+    const counts=[0,0,0]
+    for(const p of players)counts[p.side]++
+    const full=s=>s!==0 && counts[s]>=total/2
+    for(const option of capacity.options){
+      const n=Number(option.value)
+      option.text=team?n/2+'v'+n/2:n+' riders'
+      option.disabled=n<players.length
+    }
     const locked=pending||(live&&!host)
-    mode.disabled=rank.disabled=locked
+    mode.disabled=rank.disabled=stage.disabled=capacity.disabled=locked
     el('.pt-kind').hidden=live
     el('.pt-side').hidden=!team
     el('.pt-invites').hidden=!live
@@ -102,15 +126,15 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
     el('.pt-close span').hidden=!live
     el('.pt-close').setAttribute('aria-label',live?'Leave room':'Close lobby')
     el('#stageTitle').textContent=live?(clan?'Clan scrim':'Private room'):'Match lobby'
-    el('.pt-count').textContent=live?(host?'HOST':'GUEST')+'  /  '+players.length+' OF 6':''
-    el('.pt-policy').textContent='Anyone with the link can join. Rank is a preference.'+(team?' Teams balance at launch.':'')
+    el('.pt-count').textContent=live?(host?'HOST':'GUEST')+'  /  '+players.length+' OF '+total:''
     for(const b of modal.querySelectorAll('[data-kind]')){
       b.setAttribute('aria-pressed',String(b.dataset.kind===kind))
       b.disabled=pending
     }
     for(const b of modal.querySelectorAll('[data-side]')){
-      b.setAttribute('aria-pressed',String(+b.dataset.side===side))
-      b.disabled=pending
+      const choice=Number(b.dataset.side)
+      b.setAttribute('aria-pressed',String(choice===side))
+      b.disabled=pending||choice!==side&&full(choice)
     }
     el('input').disabled=el('form button').disabled=pending
     if(!live){
@@ -120,22 +144,40 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
       return
     }
     const waiting=players.filter(p=>p.id!==state.host&&!p.ready).length
-    el('.pt-grid .pt-caption span').textContent=(6-players.length)+' AI'
-    seats.forEach(([idx,alias,tag,ready],i)=>{
-      const p=players[i], mine=p?.id===state.me, leader=p?.id===state.host
+    el('.pt-grid .pt-caption span').textContent=(total-players.length)+' AI'
+    const occupied=[0,0,0]
+    for(const p of players)occupied[p.team]++
+    seats.forEach(([idx,alias,tag,ready,assignment],i)=>{
       const row=idx.parentNode
+      row.hidden=i>=total
+      if(row.hidden)return
+      const p=players[i], mine=p?.id===state.me, leader=p?.id===state.host
       row.className=p?mine?'pt-mine':'':'pt-empty'
       idx.textContent='0'+(i+1)
       alias.textContent=p?(mine?'You':'Pilot '+String(p.id).slice(-4))+(leader?' · Host':''):'Open seat'
-      tag.textContent=team&&p?teams[p.side]:''
-      tag.dataset.team=p?.side||0
+      const actual=team?(p?.team||(occupied[1]<=occupied[2]?1:2)):0
+      if(!p)occupied[actual]++
+      assignment.hidden=!team || !p || !host || mine
+      if(!assignment.hidden){
+        assignment.dataset.id=p.id
+        assignment.dataset.team=actual
+        assignment.setAttribute('aria-label','Assign '+alias.textContent+' team')
+        assignment.options[0].text=p.side?'Auto':teams[actual]+' · Auto'
+        for(const opt of assignment.options)opt.disabled=+opt.value!==p.side && full(+opt.value)
+        assignment.value=p.side
+        assignment.disabled=pending
+      }
+      tag.hidden=!assignment.hidden||!team
+      tag.textContent=teams[actual]
+      tag.dataset.team=actual
       ready.textContent=p?(leader||p.ready?'Ready':'Waiting'):'AI fill'
       ready.className=p&&(leader||p.ready)?'pt-check':''
     })
     el('.pt-clan').hidden=!profile.clan
+    for(const b of modal.querySelectorAll('.pt-invites button'))b.disabled=pending||players.length===total
     action.textContent=host?(players.length===1?'START WITH AI':'START MATCH'):(me?.ready?'CANCEL READY':'READY UP')
     action.disabled=pending||host&&waiting>0
-    message(host?(waiting?'Waiting for '+waiting+(waiting===1?' rider.':' riders.'):'All riders ready. Open seats go to AI.'):
+    message(host?(waiting?'Waiting for '+waiting+(waiting===1?' rider.':' riders.'):players.length===total?'Full grid. Everyone is ready.':'All riders ready. Open seats go to AI.'):
       (me?.ready?'Ready. Waiting for the host.':'Confirm when you’re ready to race.'))
   }
   function failed(text){
@@ -160,6 +202,8 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
       url.searchParams.set('kind',kind)
       url.searchParams.set('mode',mode.value)
       url.searchParams.set('rank',rank.value)
+      url.searchParams.set('map',stage.value)
+      url.searchParams.set('capacity',capacity.value)
     }
     let ws
     try {ws=socket=new WebSocket(url)} catch {failed('Could not reach the lobby. Please try again.');return}
@@ -185,10 +229,11 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
         render()
         if(first){
           pulse=setInterval(()=>{if(ws.readyState===WebSocket.OPEN)ws.send('?')},25000)
-          if(preferred&&teamMode()&&preferred!==side)send({type:'side',side:preferred})
+          if(preferred && teamMode() && preferred!==side && !el('[data-side="'+preferred+'"]').disabled)
+            send({type:'side',side:preferred})
         }
       }else if(packet.type==='launch'&&valid.test(packet.ticket)&&modes.includes(packet.mode)){
-        const match={party:code,ticket:packet.ticket,mode:packet.mode}
+        const match={party:code,ticket:packet.ticket,mode:packet.mode,capacity:packet.capacity,map:packet.map}
         close()
         launch(match)
       }
@@ -197,7 +242,7 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
   function open(value){
     stop()
     mode.value=modes.includes(current())?current():'multiplayer'
-    kind='private';rank.value='Any'
+    kind='private';rank.value='Any';stage.value='vote';capacity.value=6
     side=profile.warSide===1||profile.warSide===2?profile.warSide:0
     el('input').value=''
     render()
@@ -225,8 +270,8 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
     if(state)send({type:'side',side})
     else render()
   }
-  mode.onchange=rank.onchange=()=>{
-    if(state)send({type:'set',mode:mode.value,rank:rank.value})
+  mode.onchange=rank.onchange=stage.onchange=capacity.onchange=()=>{
+    if(state)send({type:'set',mode:mode.value,rank:rank.value,map:selectedMap(),capacity:Number(capacity.value)})
     else render()
   }
   el('.pt-share').onclick=async()=>{
@@ -237,7 +282,7 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
     el('.pt-'+scope).onclick=()=>{
       if(!state||pending)return
       if(scope==='clan'&&!profile.clan){message('Join a clan first.',true);return}
-      invite(scope,{code,mode:state.mode,rank:state.rank,kind:state.kind})
+      invite(scope,{code,mode:state.mode,rank:state.rank,kind:state.kind,capacity:state.capacity,map:state.map})
     }
   }
   action.onclick=()=>{

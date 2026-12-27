@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "Biker Lite",
+  "short_name": "Biker Lite",
+  "display": "standalone",
+  "start_url": "/",
+  "scope": "/",
+  "orientation": "landscape",
+  "theme_color": "#0a0913",
+  "background_color": "#0a0913",
+  "icons": [
+    {"src": "/touch.png", "sizes": "180x180", "type": "image/png"},
+    {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}
+  ]
+}

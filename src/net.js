@@ -1,9 +1,12 @@
+import { gun,choice,BLOCK_TIME,BLOCK_RECHARGE } from './combat.js'
 import { World, DX, DZ, byScore, modeOf, MODES, HEAT, MIN_SIZE, cleanColor, cleanName, cleanStyle, cleanModel, cleanSide, tune, tier, byRating } from './sim.js'
+
+import { MAPS } from './prematch.js'
 
 const now = () => performance.now()
 const clamp = n => Math.max(0,Math.min(1,n))
-const actions = {left:-1,right:1,boost:2}
-const codes = {left:'L',right:'R',boost:'B'}
+const actions = {left:-1,right:1,boost:2,fire:3,block:4}
+const codes = {left:'L',right:'R',boost:'B',fire:'F',block:'P'}
 
 // The view extrapolates straight motion only. It cannot report a position,
 // crash, power level or score. The authority validates all riders every tick.
@@ -18,15 +21,29 @@ export class View {
     this.lines = []
     this.pool = []
     this.trails = []
+    this.blocks=[]
     this.players = []
     this.leaderboard = []
     this.tick = 0
-    this.zero = now()
+    this.zero = this.lastFrame = now()
+    this.clock = 0
+    this.round=1
+    this.roundWins=this.teamKills=this.matchKills=this.matchScores=[0,0]
     this.end = HEAT*this.hz
     this.size = MIN_SIZE
     this.humans = 0
   }
-  time(t) { return this.tick + Math.min(.25*this.hz,Math.max(0,(t-this.zero)*this.hz/1000)) }
+  // The display clock advances at the simulation rate between packets. Slew
+  // towards the server's phase rather than clamping to each arriving tick,
+  // which made an early packet accelerate travel and a late one reverse it.
+  time(t) {
+    const elapsed=Math.max(0,t-this.lastFrame)*this.hz/1000
+    const target=this.tick+(t-this.zero)*this.hz/1000+(this.lead || 0)
+    const next=this.clock+elapsed
+    if (Math.abs(next-this.tick)<1e-9 && Math.abs(target-next)<1e-9) return this.tick
+    const correction=Math.max(-.08*elapsed,Math.min(.08*elapsed,(target-next)*.12))
+    return Math.max(this.clock,Math.min(next+correction,this.tick+.35*this.hz))
+  }
   apply(d,t) {
     if (d.id) {
       this.id=d.id
@@ -34,46 +51,88 @@ export class View {
       this.rows.clear()
       this.events.length=0
       this.pending.length=0
-      this.zero=t
+      this.zero=this.lastFrame=t
+      this.clock=d.tick
+      this.lead=0
       this.lines.length=0
       this.humans=0
     } else {
-      // Correct for jitter gradually so steady travel doesn't pulse at 10 Hz.
-      const estimate = this.zero + (d.tick-this.tick)*1000/this.hz
-      this.zero = Math.abs(estimate-t) > 160 ? t : estimate + (t-estimate)*.12
+      // Favor low-delay arrivals. A burst queued behind one delayed packet
+      // should not shift the whole timeline. Reset after suspended tabs.
+      const estimate=this.zero+(d.tick-this.tick)*1000/this.hz
+      const lag=t-estimate
+      if (t-this.lastFrame>500 && Math.abs(lag)>250 || d.tick-this.clock>this.hz*.55) {
+        this.zero=this.lastFrame=t
+        this.clock=d.tick
+      } else this.zero=estimate+Math.max(-25,Math.min(1,lag*(lag<0 ? .45 : .025)))
     }
     this.tick = d.tick
     this.size = d.size
-    if (d.roundEnd !== this.end) {
+    if (d.roundEnd !== this.end || this.round!==d.round) {
       this.lines.length = 0
       this.pending.length = 0
     }
-    this.result=d.result||null
+    this.blocks=d.blocks || []
+    this.round=d.round || 1
+    if (d.teamKills) {
+      this.teamKills=d.teamKills
+      this.roundWins=d.roundWins
+      this.matchScores=d.matchScores
+      this.matchKills=d.matchKills
+    }
+    if (d.result!==undefined || d.id) this.result=d.result || null
+    if (d.id) this.capacity=d.capacity
+    if (d.map!==undefined || d.id) this.map=d.map??null
+    if (d.pregame!==undefined || d.id) {
+      this.pregame=d.pregame||null
+      if(this.pregame)this.pending.length=0
+    }
     this.restartAt=d.restartAt||0
     this.end = d.roundEnd
     this.duelEnd = d.duelEnd || 0
     this.objective = d.objective || null
     let rerank=!!(d.add.length || d.remove.length)
-    for (const [id,name,color,bot,model=0,kit=0,team=0] of d.add) {
-      this.rows.set(id,{id,name,alias:name,color,model,kit,team,stats:tune(this.mode,model),bot:!!bot,kos:0,deaths:0,rank:0})
+    for (const [id,name,color,bot,model=0,kit=0,team=0,weapon=0,tuning=0] of d.add) {
+      this.rows.set(id,{id,name,alias:name,color,model,kit,team,weapon,tuning,stats:tune(this.mode,model),bot:!!bot,kos:0,deaths:0,rank:0})
       if (!bot) this.humans++
     }
     for (const id of d.remove) {
       if (this.rows.get(id)?.bot===false) this.humans--
       this.rows.delete(id)
     }
-    for (const [id,x,z,dir,t0,x0,z0,shieldEnd,boostEnd,ready,kos,deaths,streak,ack,rating,duel,duelDeaths,rivalId,wins] of d.moves) {
+    for (const row of d.moves) {
+      const [id,x,z,dir,t0,x0,z0,shieldEnd,boostEnd,ready,kos,deaths,streak,ack]=row
       const p = this.rows.get(id)
       if (!p) continue
-      if (kos !== p.kos || deaths !== p.deaths || rating!==p.rating) rerank=true
-      if (rating!==undefined) Object.assign(p,{rating,tier:tier(rating),duel,duelDeaths,rivalId,wins})
+      if (kos !== p.kos || deaths !== p.deaths) rerank=true
+      if (this.mode==='ranked') {
+        const rating=row[14]
+        if (rating!==p.rating) rerank=true
+        Object.assign(p,{rating,tier:tier(rating),duel:row[15],duelDeaths:row[16],rivalId:row[17],wins:row[18]})
+      }
+      const offset=this.mode==='ranked' ? 19 : 14
+      p.points=p.matchKos=row[offset]
+      p.matchDeaths=row[offset+1]
+      p.roundWins=row[offset+2]
+      p.fireReady=row[offset+3] || 0
+      p.blockReady=row[offset+4] || 0
       if (id === this.id) {
         const idx = this.pending.findIndex(k=>k.seq===ack)
-        if (idx>=0) this.pending.splice(0,idx+1)
+        if (idx>=0) {
+          this.pending.splice(0,idx+1)
+          p.reconcile=true
+        }
       }
       Object.assign(p,{ax:x,az:z,ad:dir,at:d.tick,t0,x0,z0,shieldEnd,boostEnd,ready,kos,deaths,streak})
     }
     for (const p of this.rows.values()) {
+      if(this.pregame&&(d.previous||p.lastKos===undefined)){
+        p.lastKos=d.previous?.[p.id]?.[0]??0
+        p.lastWins=d.previous?.[p.id]?.[1]??0
+      }else if(d.pregame===null){
+        delete p.lastKos
+        delete p.lastWins
+      }
       const l=d.lives?.[p.id]
       if (!l) continue
       p.lives=l[0];p.respawnTick=l[1]
@@ -101,19 +160,32 @@ export class View {
     this.trails.push(l)
   }
   frame(t,status,ping) {
-    const clock = this.time(t)
+    // Lead by the estimated time from a low-delay update to the server's
+    // input tick. Discount some return jitter and half a quantized tick.
+    this.lead=status==='live' ? Math.max(0,Math.min(2,.75*ping*this.hz/1000-.5)) : 0
+    const clock=this.time(t)
+    const elapsed=clock-this.clock
+    this.clock=clock
+    this.lastFrame=Math.max(t,this.lastFrame)
     const me = this.rows.get(this.id) || null
+    for (const b of this.blocks) b.life=clamp((b.end-clock)/(BLOCK_TIME*this.hz))
     this.trails.length=0
     for (const l of this.lines) this.segment(l[0],l[1],l[2],l[3],l[4],l[5],l[6],l[7],clock)
-    while (this.pending.length && t-this.pending[0].at > 1000) this.pending.shift()
+    // Pending controls retire only on receipt of their sequence number,
+    // death, round reset or reconnect. A delayed ACK must not undo a turn.
     for (const p of this.players) {
+      p.fireIn=Math.max(0,(p.fireReady-clock)/this.hz)
+      p.blockIn=Math.max(0,(p.blockReady-clock)/this.hz)
+      p.fireCharge=clamp(1-p.fireIn/gun(p.weapon,p.tuning).cooldown)
+      p.blockCharge=clamp(1-p.blockIn/BLOCK_RECHARGE)
       p.respawn=p.dead&&!p.out?Math.max(0,(p.respawnTick-clock)/this.hz):0
-      if(p.dead){
+      if(p.dead||this.pregame){
+        p.reconcile=false
         p.x=p.ax;p.z=p.az;p.dir=p.ad;p.speed=p.shield=p.boost=p.charge=0
         continue
       }
       const dt = this.result ? 0 : clock-p.at
-      const extra = Math.max(0,Math.min(dt,p.boostEnd-p.at))
+      const extra = p.boostEnd>p.at ? Math.min(dt,p.boostEnd-p.at) : 0
       let x=p.ax, z=p.az, dir=p.ad, boost=p.boostEnd, ready=p.ready
       let x0=p.x0,z0=p.z0,t0=p.t0
       if (p===me && this.pending.length) {
@@ -121,6 +193,7 @@ export class View {
         // on acknowledgement. Unacknowledged moves never award points.
         let from = p.at
         for (const k of this.pending) {
+          if (k.action>=3) continue
           const turn = Math.max(from, Math.min(clock,k.tick))
           const travel = turn-from+Math.max(0,Math.min(turn,boost)-from)
           x += DX[dir]*travel; z += DZ[dir]*travel
@@ -138,6 +211,45 @@ export class View {
       } else {
         x += DX[dir]*(dt+extra); z += DZ[dir]*(dt+extra)
       }
+      // Immediate predicted steering can put the front wheel just ahead
+      // of the acknowledged corner. Recover along the new straightaway
+      // over a few frames. Keep the wall axis-aligned and never interpolate
+      // across a crash, respawn, sharp turn or a lengthy suspension.
+      if (p===me && p.reconcile) {
+        p.reconcile=false
+        if (!this.result && p.speed && p.dir===dir && elapsed<this.hz*.1) {
+          const step=elapsed*p.speed/this.hz
+          const delta=(x-p.x)*DX[dir]+(z-p.z)*DZ[dir]
+          if (Math.abs(delta-step)<this.hz*.2) {
+            const move=Math.max(.5*step,Math.min(1.5*step,delta))
+            const correction=Math.max(move-delta,-Math.max(0,(x-x0)*DX[dir]+(z-z0)*DZ[dir]))
+            x+=DX[dir]*correction
+            z+=DZ[dir]*correction
+            p.reconcile=Math.abs(correction)>.0001
+            // When the turn moved sideways, shift the displayed corner
+            // and the bike together. Never mutate the server's journal.
+            const side=dir%2 ? p.z-z : p.x-x
+            const offset=Math.sign(side)*Math.max(0,Math.abs(side)-.45*step)
+            if (offset && Math.abs(side)<this.hz*.1) {
+              const sx=dir%2 ? 0 : offset, sz=dir%2 ? offset : 0
+              let linked=p.at<p.shieldEnd
+              for (let i=this.trails.length-1;i>=0 && !linked;i--) {
+                const l=this.trails[i]
+                if (l.id!==p.id) continue
+                if (l.x2===x0 && l.z2===z0 && (sx ? l.z===z0 : l.x===x0)) {
+                  l.x2+=sx;l.z2+=sz
+                  linked=true
+                }
+                break
+              }
+              if (linked) {
+                x+=sx;z+=sz;x0+=sx;z0+=sz
+                p.reconcile=true
+              }
+            }
+          }
+        }
+      }
       p.x=x; p.z=z; p.dir=dir
       p.shield=Math.max(0,(p.shieldEnd-clock)/this.hz)
       p.boost=Math.max(0,(boost-clock)/this.hz)
@@ -148,16 +260,19 @@ export class View {
     }
     const events = this.events
     this.events = []
-    return {mode:this.mode,speed:this.hz,me,players:this.players,leaderboard:this.leaderboard,trails:this.trails,
+    return {mode:this.mode,speed:this.hz,me,players:this.players,leaderboard:this.leaderboard,trails:this.trails,blocks:this.blocks,
       objective:this.objective || null,rival:this.rows.get(me?.rivalId) || null,duelRemaining:Math.max(0,((this.duelEnd||0)-clock)/this.hz),
+      round:this.round,roundWins:this.roundWins,teamKills:this.teamKills,matchScores:this.matchScores,matchKills:this.matchKills,
       result:this.result,restart:Math.max(0,(this.restartAt-clock)/this.hz),room:this.room,
+      map:this.map,obstacles:MAPS[this.map]?.obstacles||[],capacity:this.capacity,
+      pregame:this.pregame?{...this.pregame,remaining:Math.max(0,(this.pregame.until-clock)/this.hz)}:null,
       size:this.size,events,humans:this.humans,status,ping,online:status==='live',
-      remaining:Math.max(0,(this.end-clock)/this.hz)}
+      remaining:Math.min(HEAT,Math.max(0,(this.end-clock)/this.hz))}
   }
 }
 
 export class Game {
-  constructor({name='',color=0,offline=false,mode,model=0,kit=0,side=0,room='',party='',ticket=''}={}) {
+  constructor({name='',color=0,offline=false,mode,model=0,kit=0,side=0,weapon=0,tuning=0,room='',party='',ticket=''}={}) {
     this.mode=modeOf(mode)
     this.hz=MODES[this.mode].hz
     this.name=cleanName(name)
@@ -165,6 +280,8 @@ export class Game {
     this.model=cleanModel(model)
     this.kit=cleanStyle(kit)
     this.side=cleanSide(side)
+    this.weapon=choice(weapon)
+    this.tuning=this.mode==='ranked' ? 0 : choice(tuning)
     this.party=party;this.ticket=ticket
     this.room=room
     this.view=new View(this.mode)
@@ -182,9 +299,9 @@ export class Game {
     this.status=status
     this.ping=0
     if (this.local) return
-    const w = new World(this.mode)
+    const w = new World(this.mode,{pregame:true})
     w.populate()
-    const p = w.addHuman(this.name,this.color,this.model,this.kit,this.side)
+    const p = w.addHuman(this.name,this.color,this.model,this.kit,this.side,this.weapon,this.tuning)
     w.packet()
     this.local=w; this.localP=p
     this.localClock=now()
@@ -201,6 +318,8 @@ export class Game {
       url.searchParams.set('model',this.model)
       url.searchParams.set('kit',this.kit)
       if (this.side) url.searchParams.set('side',this.side)
+      if (this.weapon) url.searchParams.set('weapon',this.weapon)
+      if (this.tuning) url.searchParams.set('tuning',this.tuning)
       if (this.party) {
         url.searchParams.set('party',this.party); url.searchParams.set('ticket',this.ticket)
       } else if (this.room) url.searchParams.set('room',this.room)
@@ -282,11 +401,29 @@ export class Game {
       return true
     } catch { return false }
   }
+  vote(id) {
+    const g=this.view.pregame
+    if(this.closed||g?.phase!=='vote'||!g.choices.includes(id))return false
+    if(this.local){
+      this.advancePractice(now())
+      if(!this.local.vote(this.localP,id))return false
+      this.view.apply(this.local.packet(),this.localClock)
+    }else{
+      if(this.status!=='live'||this.ws?.readyState!==1)return false
+      this.ws.send('V'+id)
+    }
+    return true
+  }
   input(kind) {
     const a = actions[kind], t=now()
-    if (this.view.result || this.view.rows.get(this.view.id)?.dead) return false
+    if (this.local && !this.closed) this.advancePractice(t)
+    if (this.view.pregame || this.view.result || this.view.rows.get(this.view.id)?.dead) return false
     if (!a || this.closed || !this.view.id || this.view.pending.length>=4) return false
-    if (a===2) {
+    if (a>=3) {
+      const me=this.view.rows.get(this.view.id)
+      if (!me || this.view.time(t)<Math.max(me.shieldEnd,a===3?me.fireReady:me.blockReady)) return false
+      if (this.view.pending.some(k=>k.action===a)) return false
+    } else if (a===2) {
       if (t-this.lastBoost < 250) return false
       this.lastBoost=t
     } else {
@@ -299,25 +436,32 @@ export class Game {
     } else if (this.status==='live' && this.ws?.readyState===1) {
       this.ws.send(codes[kind]+this.seq)
     } else return false
-    this.view.pending.push({seq:this.seq,action:a,at:t,tick:this.view.time(t)})
+    this.view.pending.push({seq:this.seq,action:a,tick:this.view.time(t)})
     return true
   }
-  frame() {
-    const t=now()
-    if (this.local && !this.closed) {
-      if (t-this.localClock>250) this.localClock=t-100
-      let advanced=false
-      while (t-this.localClock>=1000/this.hz) {
-        this.local.step()
-        this.localClock+=1000/this.hz
-        advanced=true
-      }
-      if (advanced) this.view.apply(this.local.packet(),this.localClock)
+  advancePractice(t) {
+    if (t-this.localClock>250) this.localClock=t-100
+    const start=this.localClock
+    while (t-this.localClock>=1000/this.hz) {
+      this.local.step()
+      this.localClock+=1000/this.hz
     }
+    if (this.localClock!==start) this.view.apply(this.local.packet(),this.localClock)
+  }
+  frame(t=now()) {
+    if (this.local && !this.closed) this.advancePractice(t)
     const state=this.view.frame(t,this.status,this.ping)
     // Apply this device's private display label after network decoding.
     if (state.me) {
       state.me.name=this.name
+      if (state.result) {
+        if (this.publicResult!==state.result) {
+          this.publicResult=state.result
+          const own=p=>p.id===state.me.id ? {...p,name:this.name} : p
+          this.localResult={...own(state.result),podium:state.result.podium.map(own),standings:state.result.standings.map(own)}
+        }
+        state.result=this.localResult
+      } else this.publicResult=this.localResult=null
       for (const event of state.events) {
         if (event.id===state.me.id) event.name=this.name
         if (event.killer===state.me.id) event.killerName=this.name

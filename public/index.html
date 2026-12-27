@@ -4,9 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#0d0c17">
-<meta name="description" content="Race the neon grid in LIGHT BIKE. Cut off other riders, escape their trails and top the leaderboard in a shared, real-time arena.">
+<meta name="description" content="Race the neon grid in Biker Lite. Cut off other riders, escape their trails and top the leaderboard in a shared, real-time arena.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Biker Lite">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="apple-touch-icon" href="/touch.png">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<title>LIGHT BIKE — Orendrix Arcade</title>
+<title>Biker Lite — Orendrix Arcade</title>
 <link rel="stylesheet" href="/ui.css">
 <script defer src="/game.js"></script>
 </head>
@@ -43,22 +49,23 @@
 <main id="lobby">
 <section class="intro">
 <div class="kicker"><em></em> MULTIPLAYER ARENA</div>
-<h1 aria-label="LIGHT BIKE">
-<svg viewBox="0 0 654 82" preserveAspectRatio="none" aria-hidden="true">
-<g transform="translate(18,2) skewX(-13)" fill="#fff">
-<path d="M0 0H23V58H62V78H0ZM69 0H92V78H69ZM114 0H166L178 12V25H155V22L152 19H127L123 23V55L127 59H155V49H139V33H178V78H114L100 64V14ZM186 0H209V28H238V0H261V78H238V48H209V78H186ZM268 0H345V20H318V78H295V20H268Z"/>
+<h1 aria-label="Biker Lite">
+<svg viewBox="0 0 657 83" preserveAspectRatio="none" aria-hidden="true">
+<g transform="translate(18,2) skewX(-13)" fill="#fff" fill-rule="evenodd">
+<path d="M0 0H58L70 12V32L62 39L71 47V66L59 78H0ZM22 17V31H46L49 28V20L46 17ZM22 47V61H47L50 58V50L47 47Z"/>
+<path d="M78 0H101V78H78ZM109 0H132V29L161 0H187L151 38L189 78H159L132 49V78H109ZM195 0H260V18H217V30H253V47H217V60H260V78H195Z"/>
+<path d="M268 0H327L340 13V42L326 54L345 78H318L300 55H290V78H268ZM290 18V37H315L318 34V21L315 18Z"/>
 <g fill="var(--accent)">
-<path fill-rule="evenodd" d="M366 0H430L442 12V31L434 39L443 48V66L431 78H366ZM389 17V31H416L419 28V20L416 17ZM389 47V61H417L420 58V50L417 47Z"/>
-<path d="M451 0H474V78H451ZM482 0H505V30L531 0H560L526 38L562 78H532L505 47V78H482ZM568 0H633V18H590V30H630V47H590V60H634V78H568Z"/>
+<path d="M366 0H389V58H428V78H366ZM435 0H458V78H435ZM465 0H544V20H516V78H493V20H465ZM552 0H623V18H574V30H617V47H574V60H625V78H552Z"/>
 </g></g></svg></h1>
-<p>Six riders. Four lives each. Be the last bike on the grid.</p>
+<p>Three minutes. First to five KOs wins the round.</p>
 </section>
 <form id="launch" autocomplete="off">
 <label for="pilot">CALLSIGN</label>
 <div class="field"><svg><use href="#person"/></svg><input id="pilot" type="text" maxlength="14" placeholder="Enter callsign" spellcheck="false" autocapitalize="off" enterkeyhint="done"><button type="button" id="random" aria-label="Random callsign" title="Random callsign"><svg><use href="#shuffle"/></svg></button></div>
 <div id="paletteLabel">TRAIL COLOR <span id="colorName">VOLT</span></div>
 <div id="colors" role="group" aria-labelledby="paletteLabel"></div>
-<div id="choosers"><button type="button" id="mode"><small>MODE</small><b>Multiplayer</b><svg><use href="#chev"/></svg></button><button type="button" id="stage"><small>STAGE</small><b>Nova City</b><svg><use href="#chev"/></svg></button></div>
+<div id="choosers"><button type="button" id="mode"><small>MODE</small><b>Multiplayer</b><svg><use href="#chev"/></svg></button><button type="button" id="stage"><small>LOADOUT</small><b>Pulse</b><svg><use href="#chev"/></svg></button></div>
 <button class="go" id="play" type="submit" disabled><span>ENTER ARENA</span><svg><use href="#double"/></svg></button>
 <div class="links"><button type="button" id="help"><svg><use href="#book"/></svg>How to play</button><span></span><button id="practice" type="button" disabled><svg><use href="#target"/></svg>Practice</button></div>
 </form>
@@ -69,35 +76,87 @@
 <button id="rooms" title="Host a room" aria-label="Host a room"><svg viewBox="0 0 24 24"><circle cx="9" cy="7" r="3.5"/><path d="M2 20v-2c0-6 14-6 14 0v2M16 9h7m-3.5-3.5v7"/></svg>ROOMS</button>
 <button id="garage" aria-label="Open garage"><svg viewBox="0 0 24 24"><path d="m3 10 9-6 9 6v10h-4v-8H7v8H3zM10 16h4m-4 4h4"/></svg><div>GARAGE<small id="garageName"></small></div><svg><use href="#chev"/></svg></button>
 </div><dialog id="garagePanel"><button class="icon" id="garageExit" aria-label="Close garage"><svg><use href="#close"/></svg></button><div class="kicker"><em></em> GARAGE</div><h2 id="funds"></h2><div id="record"></div><h3>Chassis</h3><div id="models"></div><h3>Upgrade</h3><div id="kits"></div><p id="specs"></p><p id="special"></p><button id="equip" class="go"></button></dialog>
-<footer><div class="keyguide"><kbd>←</kbd><kbd>→</kbd> TURN <s></s><kbd>SPACE</kbd> BOOST <s></s><kbd>C</kbd> CAMERA</div><div class="location"><svg><use href="#pin"/></svg><span id="sector">SECTOR 01</span> <i></i> <b id="locationTitle">NOVA CITY</b></div></footer>
+<footer><div class="keyguide"><kbd>←</kbd><kbd>→</kbd> TURN <s></s><kbd>SPACE</kbd> BOOST <s></s><kbd>E</kbd> FIRE <s></s><kbd>R</kbd> BLOCK <s></s><kbd>C</kbd> CAMERA</div><div class="location"><svg><use href="#pin"/></svg><span id="sector">SECTOR 01</span> <i></i> <b id="locationTitle">NOVA CITY</b></div></footer>
 <div id="hud" hidden>
-<div id="leftStats"><div class="score"><b id="kos">0</b> KO <i></i> <b id="rank">—</b> RANK</div><div id="lives"></div><div id="connection"></div><div id="leaders"></div></div>
-<div id="clock">3:00</div><div id="match"></div>
-<div class="rightStats"><div id="driving"><button id="sound" class="icon" aria-label="Mute" title="Mute"><svg><use href="#speaker"/></svg></button><button id="friends" aria-label="Friends and chat" title="Friends and chat (F)" class="icon"><svg viewBox="0 0 24 24"><path d="M3 3h18v14H10l-6 4v-4H3zM7 8h10M7 12h6"/></svg></button><button id="camera" aria-label="Switch camera" class="icon" title="Switch camera (C)"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg></button><button id="pause" aria-label="Game menu" title="Menu (Esc)" class="icon"><svg><use href="#menu"/></svg></button></div><canvas id="map" width="360" height="360"></canvas></div>
+<div id="leftStats">
+ <div class="score"><svg><use href="#target"/></svg><b id="kos">0</b> KO <i></i><b id="rank">—</b> RANK</div>
+ <div id="health"><div id="lifePips"><i></i></div><span id="lives"></span></div>
+ <div id="connection"></div><div id="leaders"></div>
+</div>
+<div id="timing">
+ <div id="heatScore">
+  <div class="team" id="homeTeam"><div><span id="homeName"></span><i class="bar"><i></i></i></div><b id="homePoints"></b></div>
+  <div id="clock">3:00</div>
+  <div class="team" id="awayTeam"><div><span id="awayName"></span><i class="bar"><i></i></i></div><b id="awayPoints"></b></div>
+ </div>
+ <div id="roundLabel"></div><div id="match"></div>
+</div>
+<div class="rightStats"><div id="driving"><button id="sound" class="icon" aria-label="Mute" title="Mute"><svg><use href="#speaker"/></svg></button><button class="icon" id="quick" title="Quick chat (Q)" aria-label="Quick chat"><svg viewBox="0 0 24 24"><path d="M7 5H3v14h10l5 3v-3h3V9h-4"/><path fill="currentColor" d="M13 2 8 11h4l-1 5 6-9h-4l2-5z"/></svg></button>
+<button id="friends" aria-label="Friends and chat" title="Friends and chat (F)" class="icon"><svg viewBox="0 0 24 24"><path d="M3 3h18v14H10l-6 4v-4H3zM7 8h10M7 12h6"/></svg></button><button id="camera" aria-label="Switch camera" class="icon" title="Switch camera (C)"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg></button><button id="pause" aria-label="Game menu" title="Menu (Esc)" class="icon"><svg><use href="#menu"/></svg></button></div></div><canvas id="map" width="360" height="360"></canvas>
 <div id="radio" hidden></div>
-<button class="icon" id="quick" title="Quick chat (Q)" aria-label="Quick chat"><svg viewBox="0 0 24 24"><path d="M7 5H3v14h10l5 3v-3h3V9h-4"/><path fill="currentColor" d="M13 2 8 11h4l-1 5 6-9h-4l2-5z"/></svg></button>
 <div id="pings" hidden></div>
-<div id="riderHint">TAP EITHER SIDE TO TURN <span>↑</span> SWIPE UP TO BOOST</div>
+<div id="riderHint"></div>
 <div id="banner" role="status"></div>
-<div id="alert"></div>
-<div id="dash"><div class="speed"><strong id="speed">108</strong> KM/H</div><button id="boost" aria-label="Boost"><svg><use href="#bolt"/></svg><b id="boostLabel">BOOST</b><div id="charge"></div></button></div>
-<button class="turn" id="left" aria-label="Turn left"><svg><use href="#chev"/></svg></button>
-<button class="turn" id="right" aria-label="Turn right"><svg><use href="#chev"/></svg></button>
+<div id="dash">
+ <div id="alert"></div>
+ <div class="speed"><strong id="speed">108</strong> KM/H</div>
+ <button id="boost" aria-label="Boost"><svg><use href="#bolt"/></svg><i><span id="charge"></span></i><b id="boostLabel">BOOST</b></button>
+</div>
+<div id="weapons">
+<button id="block" aria-label="Drop barrier (R)" title="Drop barrier (R)"><svg viewBox="0 0 24 24"><path d="M2 6h20v12H2zM2 12h20M8 6v6m8 0v6"/></svg><b id="blockTime"></b></button>
+<button id="fire" aria-label="Fire (E)" title="Fire (E)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 1v6M12 17v6M1 12h6m10 0h6"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg><b id="fireTime"></b></button>
+</div>
+<section id="introShow" hidden>
+ <div id="introNav"><span id="introKicker"></span><strong id="introTitle"></strong></div>
+ <div id="lineup"></div>
+ <div id="introFoot"><span id="introNote"></span><b id="introCount"></b></div><div id="introBar"></div>
+</section>
+<div id="left" class="turn"></div><div id="right" class="turn"></div>
+<section id="results" aria-label="Results" hidden>
+  <div id="finishHead">
+    <div id="endCaption"></div>
+    <strong id="verdict" role="status"></strong>
+    <div id="series"></div>
+  </div>
+  <div id="intermission">
+    <div id="aces"><small id="awardLabel"></small><strong id="roundAce"></strong><span id="roundLine"></span></div>
+    <div id="heatTable"></div>
+  </div>
+  <div id="ceremony">
+    <div id="film">
+      <canvas id="killCam" aria-label="MVP knockout replay"></canvas>
+      <div id="filmBadge">MVP REPLAY</div><div id="clipCaption"></div>
+    </div>
+    <div id="steps"></div>
+  </div>
+  <div id="finishFoot">
+    <span id="summaryLine"></span><span id="upNext"></span>
+    <button id="exitResults">Exit to lobby</button>
+  </div>
+  <div id="nextBar"></div>
+</section>
 <div id="fade" hidden></div><div id="return" hidden role="status"><div id="impact"></div><strong id="count"></strong><div id="reserve"></div></div>
 </div>
-<dialog id="rotate" class="sheet"><svg viewBox="0 0 90 60"><rect x="12" y="14" width="66" height="35" rx="7"/><path d="M20 28v8M39 6h39l9 10m-10 0h10V6"/></svg><h2>Turn your phone sideways</h2><p>Tap either side to turn. Swipe up to boost.</p><button id="rotateCancel">Back to lobby</button></dialog>
+<dialog id="arsenal" class="sheet">
+ <button id="closeGear" class="icon x" aria-label="Close loadout"><svg><use href="#close"/></svg></button>
+ <h2>Loadout</h2><div id="gunList"></div><div id="tuningList"></div>
+ <p id="gunStats"></p><p id="gunHelp"></p>
+ <div id="hangar"><span>Lobby backdrop</span><div id="backdrops"></div></div>
+ <button class="go" id="saveGear"></button>
+</dialog>
+<dialog id="rotate" class="sheet"><svg viewBox="0 0 90 60"><rect x="12" y="14" width="66" height="35" rx="7"/><path d="M20 28v8M39 6h39l9 10m-10 0h10V6"/></svg><h2>Turn your phone sideways</h2><p>Tap either side to steer. Double-tap the middle to fire, swipe up to boost and swipe down for a barrier.</p><button id="rotateCancel">Back to lobby</button></dialog>
 <dialog id="vault" class="sheet"><button class="icon x" aria-label="Close rewards"><svg><use href="#close"/></svg></button><div class="kicker">RIDER REWARDS</div><h2 id="balance"></h2><div class="progress"><i id="progress"></i></div><div id="nextLevel"></div><div id="rewardsList"></div><button id="daily" class="go">CLAIM 25 CR</button><p id="dailyNote">A new reward opens at midnight UTC.</p></dialog>
 <dialog id="info">
 <button class="icon" id="dismiss" aria-label="Close"><svg><use href="#close"/></svg></button>
-<div class="kicker"><em></em> LIGHT BIKE</div><h2 id="heading">How to play</h2>
-<div id="guide"><p>Six bikes, six unique colors. Cross your own trail to erase it and start a new one. Hit another bike’s trail or the boundary and you lose your trail and a life. Return after three seconds with a short shield.</p>
-<p>Solo riders start with four lives. Survive the others or finish with the most lives, then KOs. Teams of three share twelve lives. Win by exhausting the other team’s lives or leading on objectives when time runs out.</p>
-<div class="commands"><span>Turn 90°</span><b>A / D, arrows or tap sides</b><span>Boost</span><b>Swipe up or Space</b><span>Camera</span><b>C or camera button</b><span>Friends / voice</span><b>F or chat button</b><span>Menu</span><b>Esc or menu button</b></div>
-<p class="sub">Hold your phone sideways. Swipe left or right to steer. Press Q for quick chat. Ranked auto-pairs rivals for 30s. KOs score 2, rival KOs score 3. Fewer deaths break ties. Session ratings reset on exit. Cyan is Dawn, pink is Dusk. Use the map to find flags and control zones.</p></div>
-<div id="choices" hidden></div><div id="liveOptions" hidden><p id="liveNote"></p><div class="prefgrid"><button id="toggleSound"></button><button id="graphics"></button><button id="toggleTips"></button><button id="toggleRadio"></button><button id="toggleInvites"></button><button id="share">Share game</button></div><div id="shareResult"></div></div>
+<div class="kicker"><em></em> Biker Lite</div><h2 id="heading">How to play</h2>
+<div id="guide"><p>Every rider has a unique color. Cross your own trail or a teammate’s to erase it safely. Shooting a teammate clears their line. An enemy trail, enemy fire, solid cover or the boundary costs a life. Return after three seconds with a short shield.</p>
+<p>The three-minute match clock keeps running between rounds. A solo rider needs five KOs to win a round. A team needs eight. Solo riders start with four lives each and teams share twelve. Eliminate the opposition to win early. Most round wins takes the match. Points and KOs break ties. The MVP replay celebrates the top individual performance.</p>
+<div class="commands"><span>Turn 90°</span><b>A / D, arrows or tap sides</b><span>Boost</span><b>Swipe up in the center or Space</b><span>Fire</span><b>Double-tap center or E</b><span>Barrier</span><b>Swipe down or R</b><span>Camera</span><b>C or camera button</b><span>Friends / voice</span><b>F or chat button</b><span>Menu</span><b>Esc or menu button</b></div>
+<p class="sub">Hold your phone sideways. Double-tap the middle to fire or swipe down there to drop a barrier. Shots stop at trails and cover. Your own barrier can knock you out. Shields block firing. Select weapons and tuning in Loadout. Vote on a map before the team reveal. Touch either outer third for an immediate turn. Swipe in the middle to turn or boost. Switch to Swipe anywhere in Settings for full-screen gestures. Press Q for quick chat. Ranked auto-pairs rivals for 30s. KOs score 2, rival KOs score 3. Fewer deaths break ties. Session ratings reset on exit. Cyan is Dawn, pink is Dusk. Use the map to find flags and control zones.</p></div>
+<div id="choices" hidden></div><div id="liveOptions" hidden><div id="sessionStats" hidden></div><p id="liveNote"></p><div class="prefgrid"><button id="toggleSound"></button><button id="graphics"></button><button id="touchMode"></button><button id="toggleNames"></button><button id="toggleTips"></button><button id="toggleRadio"></button><button id="toggleInvites"></button><button id="share">Share game</button></div><div id="shareResult"></div><div id="buildInfo">Biker Lite · __RELEASE__</div></div>
 <button id="resume" class="go">GOT IT</button>
 <button id="leave" hidden>Leave arena</button>
 </dialog>
 <div id="notice" role="status" hidden></div>
-<noscript>LIGHT BIKE requires JavaScript.</noscript>
+<noscript>Biker Lite requires JavaScript.</noscript>
 </body></html>

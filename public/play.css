@@ -1,20 +1,15 @@
 /* Race tools live just inside the safe area. The remaining screen is a controller. */
 #rooms{height:54px;display:flex;align-items:center;gap:8px;padding:0 15px;border-radius:8px;border:1px solid var(--border);background:#0d0d23ce;font:700 13px var(--ui);letter-spacing:.1em;backdrop-filter:blur(10px)}
-#rooms svg,#resources,#lives,#radio,#balance{color:var(--lime)}
+#rooms svg,#resources,#radio,#balance{color:var(--lime)}
 #rooms:hover{border-color:var(--lime)}
-#hud #driving .icon,#quick{border-color:#ffffff26;background:#07091a55;backdrop-filter:blur(8px)}
-#lives{margin-top:3px;font-size:13px;letter-spacing:.13em;white-space:pre}
-#leaders>div.out{opacity:.45}
-#connection{color:#eceaffb8;font-size:10px}
-#match{white-space:pre-line}
-#quick,#pings,#radio,#riderHint,#return,#fade{position:absolute}
-#quick{left:max(var(--edge),calc(env(safe-area-inset-left) + 5px));bottom:var(--bottom)}
+
+#pings,#radio,#return,#fade{position:absolute}
+
 #radio,#pings{bottom:calc(var(--bottom) + 51px);left:max(var(--edge),calc(env(safe-area-inset-left) + 5px));background:#0a0b1de3;border:1px solid var(--border);padding:10px 12px;border-radius:9px}
 #pings{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:6px;backdrop-filter:blur(15px);z-index:3}
 #pings button{background:#ffffff10;border-radius:6px;min-height:39px;padding:4px 10px}
 #pings button:active{background:var(--lime);color:#080713}
-#riderHint{bottom:32%;left:50%;transform:translateX(-50%);padding:8px 13px;white-space:nowrap;background:#080817ac;border-radius:5px;opacity:0;animation:tutor 4.3s both}
-#riderHint span{margin:0 8px 0 20px;color:var(--lime)}
+
 @keyframes tutor{0%,74%{opacity:.97}100%{opacity:0}}
 #fade{inset:0;background:radial-gradient(ellipse at center,#0a0817,#020209 78%);z-index:1}
 #return{left:50%;top:49%;transform:translate(-50%,-50%);text-align:center;font-family:var(--ui);line-height:1;z-index:2;width:94%;filter:drop-shadow(0 4px 18px #03030b)}
@@ -28,10 +23,7 @@
 #hud.down #radio{z-index:4}
 #hud.down #leftStats{z-index:2}
 #hud.down #leaders{visibility:hidden}
-#hud .turn{opacity:0;position:absolute;inset:16% auto 0 0;height:auto;width:19vw;pointer-events:none;background:linear-gradient(90deg,var(--accent),transparent);border:0;border-radius:0;transition:opacity .23s}
-#hud #right{inset:16% 0 0 auto;transform:rotate(180deg)}
-#hud .turn svg{display:none}
-#hud .turn.held{opacity:.17;transition:none}
+
 #rotate{text-align:center}
 #rotate>svg{width:85px!important;height:60px!important;color:var(--lime)}
 #rotateCancel{color:var(--lime);padding:18px 16px 4px}
@@ -71,18 +63,7 @@
 .copyTag{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);padding:12px 16px;color:#070719;background:var(--lime);font:700 14px var(--ui);border-radius:5px}
 @media (orientation:landscape) and (max-height:740px){
  #rooms{height:48px;padding:0 10px;font-size:12px}
- #hud{--edge:max(12px,2vw);--top:max(9px,env(safe-area-inset-top));--bottom:max(8px,env(safe-area-inset-bottom))}
- #hud .rightStats{right:max(var(--edge),calc(env(safe-area-inset-right) + 5px));gap:7px}
- #hud #leftStats{left:max(var(--edge),calc(env(safe-area-inset-left) + 5px))}
- .score{gap:6px;font-size:10px}.score b{font-size:22px}.score i{margin:0 3px}
- #connection{font-size:9px;max-width:28vw;letter-spacing:.05em}
- #lives{font-size:11px}
- #driving{gap:5px}#driving .icon{width:36px;height:36px}
- #clock{font-size:22px;padding:5px 17px}
- #match{top:calc(var(--top) + 38px);font-size:11px;width:max-content;max-width:39vw;padding:4px 6px}
- #banner{top:25%;width:55%}#alert{bottom:21%;font-size:10px}
- #map{width:clamp(78px,23dvh,128px)}
- #riderHint{font-size:10px;bottom:28%}
+
  .sheet{padding:15px 19px;max-height:93dvh}
  #vault{width:min(540px,90vw)}
  #vault h2{margin:6px 0;font-size:26px}
@@ -93,35 +74,21 @@
  #comms .chatInfo{margin:5px 0}
  #comms .publicLog{height:clamp(58px,calc(93dvh - 196px),290px)}
 }
-@media (orientation:landscape) and (max-height:560px){#rooms{height:44px}#rewards{gap:6px}#rewards #garage{gap:6px;padding:7px 9px}#garage svg:last-child{display:none}#sound{display:flex}}
-@media (pointer:coarse),(max-height:560px){
- #dash{width:144px}
- #hud #boost{background:transparent;color:var(--accent);height:34px;border:0;font-size:11px;gap:4px;overflow:visible;border-radius:0;padding-bottom:4px}
- #boost:before{content:'';position:absolute;inset:auto 0 0;height:4px;background:#ffffff4a}
- #hud #charge{height:4px}
- #boost svg{width:15px!important}
- .speed strong{font-size:21px}
- .speed{font-size:10px;margin:0}
-}
+@media (orientation:landscape) and (max-height:560px){#rooms{height:44px}#rewards{gap:6px}#rewards #garage{gap:6px;padding:7px 9px}#garage svg:last-child{display:none}}
+
 @media(orientation:portrait){
  #rewards{gap:5px;left:5.6vw;right:5.6vw}
  #rooms{height:35px;font-size:11px;padding:0 9px;gap:6px}
  #rooms svg{width:16px!important}
  #online{display:none}
- #hud #driving button{width:29px;height:30px}
- #hud #clock{font-size:17px}
- #riderHint{white-space:normal;text-align:center}
+
 }
 @media(max-width:355px){#rooms svg{display:none}#rewards #garage{padding-inline:6px}#garage svg:last-child{display:none}}
 @media(orientation:landscape) and (max-width:690px){
  #rooms{padding:0 8px}#rooms svg,#rewards #garage>svg{display:none}
  #rewards #garage{font-size:11px}#rewards .icon,#rooms,#rewards #garage{height:37px}#rewards .icon{width:37px}
 }
-@media(prefers-reduced-motion:reduce){#hud .turn.held{opacity:0}}
+
 #return.watching{top:auto;bottom:4dvh;left:50%;transform:translateX(-50%);border-radius:7px;background:#080817d9;padding:9px 18px;width:max-content}
 #return.watching #count{margin:6px 0}
 #return.watching #impact,#return.watching #reserve{font-size:11px}
-@media (orientation:landscape) and (pointer:coarse){
- #riderHint{top:39%;bottom:auto}
- #alert{bottom:var(--bottom);left:auto;right:max(var(--edge),env(safe-area-inset-right));transform:none;background:#0808188c;border-radius:5px;padding:6px}
-}

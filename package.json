@@ -2,7 +2,7 @@
   "name": "lightbike",
   "version": "1.0.0",
   "private": true,
-  "description": "LIGHT BIKE, a shared neon survival arena",
+  "description": "Biker Lite, a shared neon survival arena",
   "type": "module",
   "license": "Apache-2.0",
   "engines": {"node": ">=22.16"},

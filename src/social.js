@@ -88,6 +88,24 @@ const btn = (text,fn,klass) => {
   button.onclick=fn
   return button
 }
+function microphoneButton(onClick) {
+  const button=btn('',onClick,'micSwitch')
+  button.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true">
+    <rect x="9" y="2" width="6" height="12" rx="3"/>
+    <path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/>
+    <path class="micSlash" d="m3 3 18 18" stroke-width="2.5"/>
+    </svg><span class="micLevel" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>`
+  button.dataset.level='0'
+  // Native buttons respond to Space. Keep that key out of the boost handler.
+  button.onkeydown=e=>{if(e.code==='Space')e.stopPropagation()}
+  return button
+}
+function showLevel(button,level) {
+  if(!button || +button.dataset.level===level)return
+  button.dataset.level=level
+  button.style.setProperty('--signal',level/10)
+}
+
 const row = (...items) => {
   const r=el('div','','row')
   r.append(...items)
@@ -149,9 +167,14 @@ export class Social {
   }
   attach(game) {
     this.game=game
+    this.hudMic=microphoneButton(()=>this.mic(this.s))
+    this.hudMic.id='hudMic'
+    this.hudMic.hidden=true
+    document.getElementById('hud')?.append(this.hudMic)
     game.onsignal=(id,payload)=>this.receive(id,payload)
   }
   update(frame) {
+    if(this.profile.muted && this.isAudible())this.silence()
     const me=frame.online && frame.me
     const peers=me?frame.players.filter(p=>!p.bot&&p.id!==me.id).sort((a,b)=>a.id-b.id):[]
     const changed=this.me?.id!==me?.id || this.people.length!==peers.length || peers.some((p,i)=>p.id!==this.people[i]?.id)
@@ -174,6 +197,7 @@ export class Social {
     if (this.game) this.game.onsignal=null
     this.finish('',true)
     document.removeEventListener('visibilitychange',this.hideMic)
+    this.hudMic?.remove()
     this.dialog.remove()
     this.chip.remove()
     this.sheet.remove()
@@ -183,7 +207,7 @@ export class Social {
     const s=this.s
     const words=[]
     if(s?.phase==='invite') words.push(s.peer.alias+' • Invite')
-    if(s?.track) words.push('● MIC LIVE')
+    if(this.hudMic)this.hudMic.hidden=this.dialog.open || s?.phase!=='connected'
     if(s?.sound) words.push('VOICE ON')
     if(this.unread) words.push(this.unread+' new')
     this.chip.textContent=words.join('  ·  ')
@@ -361,29 +385,87 @@ export class Social {
     if(!this.dialog.open) this.notify('Connected to '+(s.friend?.label||s.peer.alias))
   }
   async mic(s) {
-    if(s.track) return this.mute(s)
-    if(s.busy||this.s!==s) return
+    if(!s || s!==this.s || s.phase!=='connected')return
+    if(s.track || s.request)return this.mute(s)
+    if(this.profile.muted)return this.feedback('Turn sound on before enabling your microphone.')
+    if(s.busy || document.hidden)return
     s.busy=true
     const request=s.request={}
+    this.voice(s)
     try {
       const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false})
       const track=stream.getAudioTracks()[0]
-      if(this.s!==s||document.hidden||request!==s.request) {track.stop();return}
+      if(this.s!==s || document.hidden || this.profile.muted || request!==s.request) {
+        track.stop()
+        return
+      }
+      s.request=null
       s.track=track
       track.onended=()=>this.mute(s)
+      this.startMeter(s,stream)
+      this.voice(s)
       await s.sender.replaceTrack(track)
     } catch {
+      const report=this.s===s && (request===s.request || s.track)
       this.mute(s)
-      if(this.s===s) this.feedback('Microphone unavailable. Check browser permissions.')
-    } finally {s.busy=false; this.voice(s)}
+      if(report)this.feedback('Microphone unavailable. Check browser permissions.')
+    } finally {
+      if(s.request===request)s.request=null
+      s.busy=false
+      this.voice(s)
+    }
+  }
+  // This branch only measures local input. It never connects to speakers, and
+  // only the existing WebRTC sender transmits audio to the accepted peer.
+  startMeter(s,stream) {
+    const meter=s.meter={}
+    try {
+      const context=meter.context=new (window.AudioContext||window.webkitAudioContext)()
+      const source=meter.source=context.createMediaStreamSource(stream)
+      const analyser=meter.analyser=context.createAnalyser()
+      analyser.fftSize=2048
+      const samples=new Float32Array(analyser.fftSize)
+      source.connect(analyser)
+      if(context.state==='suspended')context.resume().catch(()=>{})
+      meter.timer=setInterval(()=>{
+        if(this.s!==s||s.meter!==meter)return
+        let level=0
+        if(context.state==='running' && !s.track.muted && s.track.enabled){
+          analyser.getFloatTimeDomainData(samples)
+          let power=0
+          for(let i=0;i<samples.length;i++)power+=samples[i]*samples[i]
+          // -50 dBFS noise floor, full scale at -10 dBFS.
+          level=Math.max(0,Math.min(10,Math.ceil((10*Math.log10(power/samples.length)+50)/4)))
+        }
+        if(s.level===level)return
+        s.level=level
+        showLevel(this.micButton,level)
+        showLevel(this.hudMic,level)
+      },50)
+    } catch {
+      this.stopMeter(s)
+      this.feedback('Microphone active. Input meter unavailable on this device.')
+    }
+  }
+  stopMeter(s) {
+    const meter=s.meter
+    s.level=0
+    if(!meter)return
+    s.meter=null
+    clearInterval(meter.timer)
+    meter.source?.disconnect()
+    meter.analyser?.disconnect()
+    meter.context?.close().catch(()=>{})
   }
   mute(s) {
     s.request=null
     if(s.track) {
+      s.track.onended=null
       s.track.stop()
       s.track=null
       s.sender?.replaceTrack(null).catch(()=>{})
     }
+    this.stopMeter(s)
     this.voice(s)
   }
   isAudible() {
@@ -397,13 +479,24 @@ export class Social {
     this.mute(s)
   }
   voice(s) {
-    if(this.s!==s || !this.micButton) return
-    this.micButton.textContent=s.track?'Mic on':'Mic off'
-    this.micButton.className=s.track?'ok':''
-    this.micButton.setAttribute('aria-pressed',!!s.track)
-    this.hearButton.textContent=s.sound?'Voice on':'Listen'
-    this.hearButton.className=s.sound?'ok':''
-    this.hearButton.setAttribute('aria-pressed',!!s.sound)
+    if(this.s!==s)return
+    const live=!!s.track, requesting=!!s.request
+    const action=live?'Mute microphone':requesting?'Cancel microphone request':'Unmute microphone'
+    for(const button of [this.micButton,this.hudMic]) {
+      if(!button)continue
+      button.title=action
+      button.setAttribute('aria-pressed',live)
+      button.setAttribute('aria-busy',requesting)
+      showLevel(button,s.level||0)
+    }
+    this.hudMic?.setAttribute('aria-label',action)
+    if(this.micButton) {
+      this.micCaption.textContent=live?'Mic on':requesting?'Wait…':'Mic off'
+      this.micButton.setAttribute('aria-description',action)
+      this.hearButton.textContent=s.sound?'Voice on':'Listen'
+      this.hearButton.className=s.sound?'ok':''
+      this.hearButton.setAttribute('aria-pressed',!!s.sound)
+    }
     this.badge()
   }
   feedback(msg) {
@@ -796,8 +889,11 @@ export class Social {
       this.record(s,true,text)
       box.value=''
     }
-    this.micButton=btn('Mic off',()=>this.mic(s))
+    this.micButton=microphoneButton(()=>this.mic(s))
+    this.micCaption=el('span','Mic off','micCaption')
+    this.micButton.prepend(this.micCaption)
     this.hearButton=btn('Listen',async()=>{
+      if(this.profile.muted && !s.sound)return this.feedback('Turn sound on before listening to voice.')
       if(s.sound) {s.audio.muted=true;s.sound=false}
       else {
         try {s.audio.muted=false;s.sound=true;await s.audio.play()}
@@ -805,7 +901,6 @@ export class Social {
       }
       this.voice(s)
     })
-    this.micButton.setAttribute('aria-description','Switch your microphone on or off')
     this.hearButton.setAttribute('aria-description','Listen to the other rider or mute them')
     const controls=row(this.micButton,this.hearButton,btn('Disconnect',()=>this.finish(),'end'))
     controls.classList.add('voice')

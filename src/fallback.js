@@ -1,8 +1,10 @@
+import {tracer} from './highlight.js'
+
 // A GPU-independent view of the same race, with world north always up.
 const colors=['#c2ff36','#27f1ff','#578aff','#b879ff','#ff419c','#ff833b']
 const pi=Math.PI
 
-function dock(c,w,h,color) {
+function dock(c,w,h,color,isolated=false) {
   const mobile=w<=h, x=w*(mobile?.5:.697),y=h*(mobile?.386:.544)
   const k=Math.max(.03,Math.min((mobile?.85:.54)*w,(mobile?.53:1.18)*h)/620)
   const floor=y-29*k, sunset=y-220*k
@@ -19,6 +21,7 @@ function dock(c,w,h,color) {
   }
   let seed=7
   const rnd=()=> (seed=seed*16807%2147483647)/2147483647
+  if(!isolated){
   box(gradient(0,floor,'#171532','#843878','#ff918c'),0,0,w,floor)
   for(let i=0;i<200;i++)box('#ffcefd85',rnd()*w,rnd()*floor,1.5,1.5)
   c.shadowColor='#ff6f9e';c.shadowBlur=60*k
@@ -46,6 +49,7 @@ function dock(c,w,h,color) {
   for(let i=0;i<20;i++) box('#afa2ff40',0,floor+3*k*i*i,w,1)
   box('#aeaaff',0,floor,w,k*2)
   c.translate(x-310*k,y-150*k);c.scale(k,k)
+  }else{c.translate(10,6);c.scale(1,1)}
   const jet='#100e1c',metal=gradient(53,193,'#bec6ea','#46475c',jet,'#71748a')
   const p=(col,d)=>{c.fillStyle=col;c.fill(new Path2D(d))}
   const glow=col=>{c.shadowColor=col;c.shadowBlur=col?14*k:0}
@@ -86,8 +90,13 @@ export class Fallback {
     const el=document.createElement('canvas')
     root.replaceChildren(el)
     this.c=el.getContext('2d',{alpha:false})
+    this.shots=[]
     this.tactical=false
     this.tint(color);this.resize()
+  }
+  portrait(canvas,entry){
+    canvas.width=640;canvas.height=320
+    dock(canvas.getContext('2d'),640,320,colors[entry.color],true)
   }
   setQuality(q){this.quality=q;this.resize()}
   resize(){
@@ -102,10 +111,14 @@ export class Fallback {
     const {c,w,h,scale}=this
     c.setTransform(scale,0,0,scale,0,0)
     if(!f?.me){
+      this.shots.length=0
       if(!this.docked){c.save();dock(c,w,h,this.color);c.restore();this.docked=true}
       return
     }
     this.docked=false
+    if(f.pregame||f.result)this.shots.length=0
+    for(const e of f.events||[])if(e.type==='shot')this.shots.push({shot:e,time:t})
+    while(this.shots.length&&t-this.shots[0].time>=.32)this.shots.shift()
     const {me,size}=f, far=this.tactical||me.out, zoom=Math.min(w,h)/(me.out?size*2.15:far?Math.min(246,size*2):88)
     c.fillStyle='#180e23';c.fillRect(0,0,w,h)
     const dx=w/2-(me.out?0:me.x*zoom),dy=h/2-(me.out?0:me.z*zoom)
@@ -124,6 +137,16 @@ export class Fallback {
       }
       for(const flag of f.objective.flags){c.fillStyle=tones[flag.team];c.fillRect(flag.x-3,flag.z-3,6,6)}
     }
+    const accent=['#ff9566','#88cfff','#ff7256'][f.map]||'#ff9566'
+    for(const [x,z,width,depth] of f.obstacles||[]){
+      const left=x-width/2,top=z-depth/2
+      c.fillStyle='#3b395b';c.fillRect(left,top,width,depth)
+      c.strokeStyle=accent;c.lineWidth=Math.max(.45,1.2/zoom);c.strokeRect(left,top,width,depth)
+      c.strokeStyle='#bfc0e595';c.lineWidth=.32;c.setLineDash([1.5,1])
+      c.strokeRect(left+1,top+1,width-2,depth-2);c.setLineDash([])
+      c.fillStyle='#18182d'
+      for(let i=-2;i<=2;i++)c.fillRect(x-2.1,z+i*.78,4.2,.42)
+    }
     c.lineCap='round'
     for(const l of f.trails){
       const {x,z,x2,z2}=l
@@ -135,6 +158,19 @@ export class Fallback {
         c.strokeStyle='#fff';c.lineWidth=Math.max(.27,.85/zoom)
         c.setLineDash([1.8,1.1]);c.stroke();c.setLineDash([])
       }
+    }
+    for(const b of f.blocks||[]){
+      const col=colors[b.color]
+      c.globalAlpha=b.life<.19?.56+.4*Math.cos(26*t):1
+      c.lineCap='square';c.lineWidth=Math.max(1.85,3/zoom);c.strokeStyle=col
+      c.beginPath();c.moveTo(b.x,b.z);c.lineTo(b.x2,b.z2);c.stroke()
+      c.lineCap='butt';c.strokeStyle='#15162d';c.lineWidth=Math.max(1.22,1.6/zoom)
+      c.setLineDash([.81,.72]);c.stroke();c.setLineDash([])
+    }
+    c.globalAlpha=1;c.lineCap='round'
+    for(const {shot,time} of this.shots){
+      for(const [x,z,x2,z2,hit] of shot.rays)
+        tracer(c,shot.weapon,colors[shot.color],x,z,x2,z2,Math.max(1.4,3.8/zoom),t-time,hit)
     }
     c.restore()
     for(const p of f.players){
