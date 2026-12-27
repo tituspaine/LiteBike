@@ -1,0 +1,25 @@
+{
+  "name": "lightbike",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LIGHT BIKE, a shared neon survival arena",
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {"node": ">=22.16"},
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "npm run build && node scripts/dev.mjs",
+    "test": "node --test test/*.test.mjs",
+    "load": "node test/load.mjs"
+  },
+  "dependencies": {
+    "@fontsource/oxanium": "5.3.1",
+    "@fontsource/space-grotesk": "5.3.1",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.11",
+    "miniflare":"5.20261217.1",
+    "ws": "8.23.1"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "lightbike",
+  "main": "dist/worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "no_bundle": true,
+  "build": { "command": "npm run build" },
+  "durable_objects": { "bindings": [{ "name": "GAME", "class_name": "Arena" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Arena"] }],
+  "observability": {
+    "enabled": false,
+    "logs": { "enabled": false },
+    "traces": { "enabled": false }
+  }
+}

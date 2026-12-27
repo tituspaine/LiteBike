@@ -1,0 +1,662 @@
+// The arena only forwards invitations and SDP to an explicitly selected pilot.
+// No label, contact key, message or media track goes into a game packet.
+const style = `
+#crew {padding:23px;width:min(94vw,440px);overflow:auto;overscroll-behavior:contain;max-height:91dvh}
+#crew :is(input,button) {font-size:15px;min-height:41px}
+#crew input {background:#0606169c;padding:9px;border-radius:5px;width:0;flex:1;border:1px solid #ffffff33;user-select:text;-webkit-user-select:text}
+#crew .row {display:flex;gap:8px;align-items:center;margin-top:11px}
+#crew .grow {flex:1;min-width:0;overflow-wrap:anywhere}
+#crew h2 {font-size:23px;margin:0}
+#crew .eyebrow {font:700 12px var(--ui);letter-spacing:.11em;color:var(--lime);margin:13px 0 6px}
+#crew p {margin:9px 0 0;font-size:14px;line-height:1.42}
+#crew .hint {font-size:13px;color:var(--muted)}
+#crew button {padding:7px 12px;border-radius:6px;background:#27283d;color:#e3ddfa}
+#crew button.ok {background:var(--lime);color:#070814}
+#crew button.end {color:#ffaea8}
+#crew button:hover {filter:brightness(1.18)}
+#crew .log {height:min(25dvh,220px);overflow:auto;background:#080812;border-radius:8px;user-select:text;-webkit-user-select:text;padding:10px;margin-top:14px;overscroll-behavior:contain}
+#crew .log p {overflow-wrap:anywhere;margin:0 0 7px;white-space:pre-wrap}
+#crew .log span {color:var(--lime);font:700 11px var(--ui);letter-spacing:.06em;margin-right:7px}
+#crew .row+.row {margin-top:7px}
+#crew .compact {padding:4px 8px;font-size:13px}
+#crew .warning {color:#ffd298}
+#crew .riders {max-height:25dvh;overflow:auto;overscroll-behavior:contain}
+#crew .voice {display:grid;grid-template-columns:1fr 1fr auto;gap:6px}
+#crew .voice button {font-size:14px;padding:5px 6px}
+#crewBadge {position:fixed;z-index:5;top:max(env(safe-area-inset-top),78px);left:50%;transform:translateX(-50%);background:#0f0c22ef;color:var(--lime);padding:9px 14px;border:1px solid #b4e6807a;font:700 12px var(--ui);border-radius:8px;max-width:80vw;overflow:hidden;text-overflow:ellipsis}
+@media(max-height:450px){#crewBadge{top:56px}}
+`
+const encode = buf => btoa(String.fromCharCode(...new Uint8Array(buf)))
+const decode = s => Uint8Array.from(atob(s), c=>c.charCodeAt(0))
+const keyMode={name:'ECDSA',namedCurve:'P-256'}
+const signMode={name:'ECDSA',hash:'SHA-256'}
+const random = () => encode(crypto.getRandomValues(new Uint8Array(18)))
+const message = (...args) => new TextEncoder().encode(JSON.stringify(['lightbike-crew-v1',...args]))
+const unavailable='Direct link failed. Some networks block peer connections. Try a different network.'
+const fp = desc => desc.sdp.match(/^a=fingerprint:sha-256 ([A-Fa-f0-9:]+)/m)?.[1]?.toUpperCase()
+const el = (tag,text,klass) => {
+  const node=document.createElement(tag)
+  if (text) node.textContent=text
+  if (klass) node.className=klass
+  return node
+}
+const btn = (text,fn,klass) => {
+  const button=el('button',text,klass)
+  button.type='button'
+  button.onclick=fn
+  return button
+}
+const row = (...items) => {
+  const r=el('div','','row')
+  r.append(...items)
+  return r
+}
+const input = (label,max) => {
+  const node=el('input')
+  node.placeholder=label
+  node.maxLength=max
+  node.autocomplete='off'
+  node.setAttribute('aria-label',label)
+  return node
+}
+
+const warTeam=n=>n===1?'Dawn':'Dusk'
+async function riderMark(pub) {
+  const digest=await crypto.subtle.digest('SHA-256',decode(pub))
+  return [...new Uint8Array(digest,0,8)].map(n=>n.toString(16).padStart(2,'0')).join('').toUpperCase()
+}
+export function openClan(options) {
+  const social=new Social(options)
+  social.dialog.addEventListener('close',()=>social.destroy(),{once:true})
+  social.openClan()
+}
+export class Social {
+  constructor({profile,save,notify}) {
+    this.profile=profile
+    this.save=save
+    this.notify=notify
+    this.friends=profile.contacts ||= []
+    this.available=!!(window.RTCPeerConnection && crypto.subtle)
+    this.people=[]
+    this.dialog=el('dialog')
+    this.dialog.id='crew'
+    this.dialog.setAttribute('aria-label','Friends and chat')
+    this.dialog.addEventListener('keydown',e=>e.stopPropagation())
+    this.dialog.onclose=()=>this.badge()
+    this.sheet=el('style',style)
+    this.chip=btn('',()=>this.open())
+    this.chip.id='crewBadge'
+    this.chip.hidden=true
+    this.hideMic=()=>{ if (document.hidden && this.s) this.mute(this.s) }
+    document.addEventListener('visibilitychange',this.hideMic)
+    document.head.append(this.sheet)
+    document.body.append(this.dialog,this.chip)
+  }
+  attach(game) {
+    this.game=game
+    game.onsignal=(id,payload)=>this.receive(id,payload)
+  }
+  update(frame) {
+    const me=frame.online && frame.me
+    const peers=me?frame.players.filter(p=>!p.bot&&p!==me).sort((a,b)=>a.id-b.id):[]
+    const changed=this.me?.id!==me?.id || this.people.length!==peers.length || peers.some((p,i)=>p.id!==this.people[i]?.id)
+    const ended=this.s && (!me || this.me?.id!==me.id || !peers.some(p=>p.id===this.s.peer.id))
+    this.me=me
+    this.people=peers
+    if (ended) this.finish('The other rider left the arena.',false)
+    else if (changed && !this.s && this.dialog.open && !this.history) this.listRiders()
+  }
+  open() {
+    this.unread=0
+    this.render()
+    if(!this.dialog.open) this.dialog.showModal()
+    this.badge()
+  }
+  close(){this.dialog.close()}
+  destroy() {
+    if (this.game) this.game.onsignal=null
+    this.finish('',true)
+    document.removeEventListener('visibilitychange',this.hideMic)
+    this.dialog.remove()
+    this.chip.remove()
+    this.sheet.remove()
+    this.game=null
+  }
+  badge() {
+    const s=this.s
+    const words=[]
+    if(s?.phase==='invite') words.push(s.peer.alias+' • Invite')
+    if(s?.track) words.push('● MIC LIVE')
+    if(s?.sound) words.push('VOICE ON')
+    if(this.unread) words.push(this.unread+' new')
+    this.chip.textContent=words.join('  ·  ')
+    this.chip.hidden=this.dialog.open || !words.length
+  }
+  send(s,type,extra) {
+    return this.game?.signal(s.peer.id,{type,token:s.token,...extra})
+  }
+  finish(reason='',signal=true) {
+    const s=this.s
+    this.s=null
+    if(s) {
+      if(s.phase==='connected') this.cooldown=0
+      if(signal) this.send(s,'end')
+      clearTimeout(s.tid)
+      this.mute(s)
+      if(s.audio) {s.audio.pause();s.audio.srcObject=null;s.audio.remove()}
+      s.dc?.close()
+      s.pc?.close()
+    }
+    this.unread=0
+    this.note=reason
+    if(reason && !this.dialog.open) this.notify(reason)
+    this.render()
+  }
+  phase(s,phase,limit=22000) {
+    this.history=null
+    this.s=s
+    s.phase=phase
+    clearTimeout(s.tid)
+    if(limit) s.tid=setTimeout(()=>this.s===s&&this.finish(phase==='connecting'?unavailable:'Invite expired.'),limit)
+    this.render()
+  }
+  invite(peer) {
+    if(this.s) return
+    const s={token:random(),peer}
+    this.phase(s,'waiting',35000)
+    if(!this.send(s,'ask')) this.finish('Could not send the invite.',false)
+  }
+  receive(from,p) {
+    if(!this.available || !p || typeof p.token!=='string'|| !/^[a-zA-Z0-9+/]{24}$/.test(p.token)) return
+    if(p.type==='ask') {
+      const peer=this.people.find(r=>r.id===from)
+      if(!peer || this.s || this.profile.noInvites || Date.now()<this.cooldown) return
+      this.cooldown=Date.now()+5000
+      this.phase({token:p.token,peer},'invite',30000)
+      return
+    }
+    const s=this.s
+    if(!s || s.token!==p.token || from!==s.peer.id) return
+    if(p.type==='end') return this.finish(s.phase==='connecting'?unavailable:'The other rider closed the link.',false)
+    if(p.type==='ok' && s.phase==='waiting') return this.connect(s,true)
+    if(p.type==='sdp' && s.phase==='connecting' && !s.gotSDP && typeof p.sdp==='string') {
+      s.gotSDP=true
+      this.remote(s,p.sdp).catch(()=>{if(this.s===s) this.finish(unavailable)})
+    }
+  }
+  async connect(s,initiator) {
+    if(this.s!==s) return
+    this.phase(s,'connecting')
+    try {
+      s.initiator=initiator
+      const pc=s.pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.cloudflare.com:3478'}]})
+      s.audio=el('audio')
+      s.audio.muted=true
+      s.audio.setAttribute('playsinline','')
+      s.audio.hidden=true
+      document.body.append(s.audio)
+      pc.ontrack=e=>{
+        if(this.s===s && e.track.kind==='audio') s.audio.srcObject=new MediaStream([e.track])
+      }
+      pc.onconnectionstatechange=()=>{
+        if(this.s===s && ['failed','closed'].includes(pc.connectionState)) this.finish(unavailable)
+      }
+      if(initiator) {
+        s.sender=pc.addTransceiver('audio',{direction:'sendrecv'}).sender
+        this.wire(s,pc.createDataChannel('crew'))
+        await this.describe(s,await pc.createOffer())
+      } else {
+        pc.ondatachannel=e=>{if(this.s===s&&!s.dc&&e.channel.label==='crew') this.wire(s,e.channel);else e.channel.close()}
+        if(!this.send(s,'ok')) throw Error()
+      }
+    } catch {if(this.s===s) this.finish(unavailable)}
+  }
+  async remote(s,sdp) {
+    const pc=s.pc
+    await pc.setRemoteDescription({sdp,type:s.initiator?'answer':'offer'})
+    if(!s.initiator && s===this.s) {
+      const tr=pc.getTransceivers().find(t=>t.receiver.track.kind==='audio')
+      tr.direction='sendrecv'
+      s.sender=tr.sender
+      await this.describe(s,await pc.createAnswer())
+    }
+  }
+  async describe(s,desc) {
+    const pc=s.pc
+    await pc.setLocalDescription(desc)
+    // Batch ICE candidates with SDP so the game forwards two setup messages.
+    if(pc.iceGatheringState!=='complete') await new Promise(resolve=>{
+      const timeout=setTimeout(resolve,3500)
+      pc.onicegatheringstatechange=()=>{
+        if(pc.iceGatheringState==='complete') {clearTimeout(timeout);resolve()}
+      }
+    })
+    if(this.s!==s) return
+    const sdp=pc.localDescription.sdp
+    if(!/^a=candidate:/m.test(sdp)||!this.send(s,'sdp',{sdp})) throw Error()
+  }
+  async keys() {
+    if(!this.profile.crewKey) {
+      const pair=await crypto.subtle.generateKey(keyMode,true,['sign','verify'])
+      this.profile.crewKey={pub:encode(await crypto.subtle.exportKey('raw',pair.publicKey)),secret:encode(await crypto.subtle.exportKey('pkcs8',pair.privateKey))}
+      this.save()
+    }
+    return this.profile.crewKey
+  }
+  wire(s,dc) {
+    s.dc=dc
+    dc.onclose=dc.onerror=()=>{if(this.s===s) this.finish('Peer disconnected.',false)}
+    let chain=new Promise((resolve,reject)=>{
+      dc.onopen=()=>this.keys().then(k=>{
+        if(s===this.s) {
+          s.key=k
+          s.nonce=random()
+          dc.send(JSON.stringify({pub:k.pub,nonce:s.nonce}))
+        }
+        resolve()
+      }).catch(reject)
+    })
+    const fail=()=>{if(this.s===s) this.finish('Could not verify this rider.')}
+    chain.catch(fail)
+    let budget=12, at=Date.now()
+    dc.onmessage=e=>{
+      const t=Date.now()
+      budget=Math.min(12,budget+(t-at)/250)-1
+      at=t
+      if(typeof e.data!=='string'||e.data.length>1000||budget<0) return fail()
+      chain=chain.then(()=>this.read(s,JSON.parse(e.data))).catch(fail)
+    }
+  }
+  // Pin a browser key, never a temporary pilot number. Bind the signature to
+  // fresh challenges and both DTLS endpoints before matching local history.
+  async read(s,m) {
+    if(this.s!==s) return
+    if(s.phase==='connected') {
+      if(!m||typeof m!=='object') return
+      if(typeof m.chat==='string'&&m.chat.length<=280&&m.chat.trim()) this.record(s,false,m.chat)
+      else if(m.action)this.crewMessage(s,m)
+      return
+    }
+    const local=fp(s.pc.localDescription), remote=fp(s.pc.remoteDescription)
+    if(!local || !remote) throw Error()
+    if(!s.other) {
+      if(typeof m.pub!=='string'||m.pub.length!==88||typeof m.nonce!=='string'||m.nonce.length!==24) throw Error()
+      s.other=await crypto.subtle.importKey('raw',decode(m.pub),keyMode,false,['verify'])
+      s.theirNonce=m.nonce
+      s.pub=m.pub
+      const secret=await crypto.subtle.importKey('pkcs8',decode(s.key.secret),keyMode,false,['sign'])
+      const sig=await crypto.subtle.sign(signMode,secret,message(s.nonce,s.theirNonce,s.key.pub,s.pub,local,remote))
+      if(this.s===s) s.dc.send(JSON.stringify({proof:encode(sig)}))
+      return
+    }
+    if(!await crypto.subtle.verify(signMode,s.other,decode(m.proof),message(s.theirNonce,s.nonce,s.pub,s.key.pub,remote,local))) throw Error()
+    if(s!==this.s) return
+    ;[s.self,s.mark]=await Promise.all([riderMark(s.key.pub),riderMark(s.pub)])
+    if(s!==this.s) return
+    s.friend=this.friends.find(f=>f.key===s.pub)
+    s.log=s.friend?.log||[]
+    this.phase(s,'connected',0)
+    this.confirmFriend(s)
+    if(!this.dialog.open) this.notify('Connected to '+(s.friend?.label||s.peer.alias))
+  }
+  async mic(s) {
+    if(s.track) return this.mute(s)
+    if(s.busy||this.s!==s) return
+    s.busy=true
+    try {
+      const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false})
+      const track=stream.getAudioTracks()[0]
+      if(this.s!==s||document.hidden) {track.stop();return}
+      s.track=track
+      track.onended=()=>this.mute(s)
+      await s.sender.replaceTrack(track)
+    } catch {
+      this.mute(s)
+      if(this.s===s) this.feedback('Microphone unavailable. Check browser permissions.')
+    } finally {s.busy=false; this.voice(s)}
+  }
+  mute(s) {
+    if(s.track) {
+      s.track.stop()
+      s.track=null
+      s.sender?.replaceTrack(null).catch(()=>{})
+    }
+    this.voice(s)
+  }
+  voice(s) {
+    if(this.s!==s || !this.micButton) return
+    this.micButton.textContent=s.track?'Mic on':'Mic off'
+    this.micButton.className=s.track?'ok':''
+    this.hearButton.textContent=s.sound?'Voice on':'Listen'
+    this.hearButton.className=s.sound?'ok':''
+    this.badge()
+  }
+  feedback(msg) {
+    if(this.dialog.open && this.msg) this.msg.textContent=msg
+    else this.notify(msg)
+  }
+  record(s,mine,text) {
+    s.log.push({mine,text})
+    if(s.log.length>30) s.log.shift()
+    if(s.friend) this.save()
+    if(this.dialog.open) this.logs(s.log)
+    else if(!mine) {this.unread=(this.unread||0)+1;this.badge()}
+  }
+  logs(messages) {
+    this.log.replaceChildren()
+    for(const m of messages) {
+      const p=el('p')
+      p.append(el('span',m.mine?'YOU':'THEM'),document.createTextNode(m.text))
+      this.log.append(p)
+    }
+    if(!messages.length) this.log.append(el('p','No messages yet.','hint'))
+    this.log.scrollTop=this.log.scrollHeight
+  }
+  // Clan records never enter game signaling. The authenticated direct channel
+  // identifies the founder. Only that peer can replace another device's roster.
+  async openClan() {
+    this.clanPage=true
+    this.dialog.setAttribute('aria-label','Bike clans')
+    this.render()
+    if(!this.dialog.open) this.dialog.showModal()
+    this.badge()
+  }
+  clanPanel(root) {
+    const p=this.profile, c=p.clan
+    root.replaceChildren(row(el('h2','Bike clans','grow'),btn('Close',()=>this.close(),'compact')))
+    this.msg=el('p','','warning')
+    root.append(this.msg)
+    if(!c) {
+      const unlocked=Number(p.level)>=3
+      root.append(el('div','LEVEL '+(p.level||1)+'  /  '+(unlocked?'FOUNDER ACCESS':'FOUNDER AT LEVEL 3'),'eyebrow'))
+      if(unlocked && this.available) {
+        const name=input('Clan name',22)
+        const create=btn('Create',async()=>{
+          const label=name.value.trim().replace(/\s+/g,' ')
+          if(label.length<2) return this.feedback('Enter at least two characters.')
+          create.disabled=true
+          try {
+            const mark=await riderMark((await this.keys()).pub)
+            if(!this.dialog.open||p.clan) return
+            p.clan={id:random(),name:label,me:mark,owner:mark,roster:[mark]}
+            this.save()
+            this.render()
+          } catch {this.feedback('Unable to create a clan on this device.')}
+          finally {create.disabled=false}
+        },'ok')
+        root.append(row(name,create))
+      } else root.append(el('p',this.available?'Reach level 3 to create your own clan. You can join a friend’s clan at any level.':'Clans need a secure browser with direct connections.'))
+      root.append(el('p','To join, enter the same live mode as a founder. Open Friends & chat, connect directly and both tap Add friend. The founder can then send an invite.'))
+    } else {
+      const leader=c.me===c.owner
+      root.append(el('div',leader?'FOUNDER':'MEMBER','eyebrow'),el('h2',c.name),
+        el('p',leader?'Invite riders in a live heat. Connect in Friends & chat and both tap Add friend.':'Reconnect to your founder in Friends & chat to refresh your roster.'))
+      root.append(el('div','ROSTER  /  '+c.roster.length+' OF 24','eyebrow'))
+      const roster=el('div','','riders')
+      for(const mark of c.roster) {
+        const label=mark===c.me?'You':this.friends.find(f=>f.mark===mark)?.label||'Rider'
+        roster.append(row(el('span',label+'  ·  '+mark.slice(0,6),'grow'),el('span',mark===c.owner?'Founder':'Member','hint')))
+      }
+      root.append(roster,el('p','Only clan names and rider tags sync directly with the founder. Offline copies update on reconnect.','hint'))
+      const leave=btn(leader?'Disband clan':'Leave clan',()=>{
+        if(!leave.dataset.confirm){leave.dataset.confirm='1';leave.textContent='Confirm '+(leader?'disband':'leave');return}
+        delete p.clan
+        this.save()
+        this.render()
+      },'end')
+      root.append(row(leave))
+    }
+    root.append(el('div','CLAN WAR  /  PUBLIC TEAMS','eyebrow'),
+      el('p','Choose a side with friends, then each select Clan War and that side in the lobby. Send a team invite from direct chat.','hint'))
+    const sides=[1,2].map(side=>btn(warTeam(side),()=>{
+      p.warSide=side
+      this.save()
+      sides.forEach((b,i)=>b.className=i+1===side?'ok':'')
+    },p.warSide===side?'ok':''))
+    root.append(row(...sides))
+  }
+  direct(s,action,fields={}) {
+    if(this.s!==s || !s.friend || s.dc.readyState!=='open' || s.dc.bufferedAmount>65536) return false
+    try {s.dc.send(JSON.stringify({action,...fields}));return true} catch {return false}
+  }
+  confirmFriend(s) {
+    if(!s.friend) return
+    if(s.friend.mark!==s.mark) {s.friend.mark=s.mark;this.save()}
+    if(!s.sentSaved) s.sentSaved=this.direct(s,'saved')
+    if(s.mutual || !s.peerSaved || !s.sentSaved) return
+    s.mutual=true
+    const c=this.profile.clan
+    if(c?.owner===s.mark) this.direct(s,'member',{id:c.id})
+    else if(c && c.owner===c.me && c.roster.includes(s.mark)) this.direct(s,'check',{id:c.id})
+    this.connectionTools(s)
+  }
+  crewMessage(s,m) {
+    if(m.action==='saved') {s.peerSaved=true;this.confirmFriend(s);return}
+    if(!s.mutual || !s.friend) return
+    const p=this.profile,c=p.clan,id=m.id
+    if(m.action==='war' && [1,2].includes(m.side)) {
+      s.plan=m.side
+      this.record(s,false,'Clan War invite · '+warTeam(m.side))
+      this.connectionTools(s)
+      return
+    }
+    if(typeof id!=='string'||!/^[A-Za-z0-9+/]{24}$/.test(id)) return
+    const founder=c && c.id===id && c.me===c.owner
+    const member=c && c.id===id && c.owner===s.mark
+    switch(m.action) {
+      case 'offer':
+        if(typeof m.name!=='string'||m.name.length<2||m.name.length>22) return
+        if(c) {this.direct(s,'decline',{id});return}
+        s.offer={id,name:m.name}
+        this.record(s,false,'Bike clan invite · '+m.name)
+        break
+      case 'decline':
+        if(s.invited!==id)return
+        s.invited=null
+        this.feedback('Invite declined or rider already has a clan.')
+        break
+      case 'accept':
+        if(!founder||s.invited!==id||c.roster.length>=24) {this.direct(s,'gone',{id});return}
+        s.invited=null
+        if(!c.roster.includes(s.mark)) {c.roster.push(s.mark);this.save()}
+        this.direct(s,'roster',{id,roster:c.roster})
+        this.record(s,false,'Joined '+c.name)
+        break
+      case 'check':
+        this.direct(s,member?'member':'left',{id})
+        break
+      case 'member':
+        if(founder&&c.roster.includes(s.mark)) this.direct(s,'roster',{id,roster:c.roster})
+        else this.direct(s,'gone',{id})
+        return
+      case 'left':
+        if(!founder||!c.roster.includes(s.mark))return
+        c.roster=c.roster.filter(k=>k!==s.mark)
+        this.save()
+        this.feedback('A rider left '+c.name+'.')
+        break
+      case 'gone':
+        if(!member&&s.joining?.id!==id)return
+        if(member) delete p.clan
+        s.joining=null
+        this.save()
+        this.feedback('This membership is no longer active.')
+        break
+      case 'roster': {
+        if(!member&&(c||s.joining?.id!==id))return
+        const a=m.roster
+        if(!Array.isArray(a)||a.length>24||!a.includes(s.self)||a[0]!==s.mark||new Set(a).size!==a.length||
+          a.some(k=>typeof k!=='string'||!/^[A-F0-9]{16}$/.test(k))) return
+        p.clan={id,name:member?c.name:s.joining.name,me:s.self,owner:s.mark,roster:a}
+        s.joining=null
+        this.save()
+        if(!member) this.record(s,true,'Joined '+p.clan.name)
+        break
+      }
+      default:return
+    }
+    this.connectionTools(s)
+  }
+  connectionTools(s) {
+    const node=this.crewActions
+    if(!node||this.s!==s) return
+    node.replaceChildren()
+    if(!s.mutual) {
+      node.append(el('p','Both riders must add each other to unlock clan invites.','hint'))
+      return
+    }
+    const c=this.profile.clan
+    if(s.offer) {
+      const offer=s.offer
+      node.append(el('p','Join '+offer.name+'? Your rider tag will appear on members’ devices.','hint'),row(
+        btn('Join clan',()=>{
+          if(!this.direct(s,'accept',{id:offer.id})) return this.feedback('Could not reach the founder.')
+          s.joining=offer;s.offer=null;this.connectionTools(s)
+        },'ok'),
+        btn('Decline',()=>{this.direct(s,'decline',{id:offer.id});s.offer=null;this.connectionTools(s)})))
+    } else if(s.joining) node.append(el('p','Waiting for the founder’s roster…','hint'))
+    else if(c) {
+      const invite=btn('Invite to clan',()=>{
+        if(!this.direct(s,'offer',{id:c.id,name:c.name})) return this.feedback('Invite failed.')
+        s.invited=c.id
+        this.record(s,true,'Clan invite · '+c.name)
+        this.connectionTools(s)
+      },'compact')
+      const status=c.roster.includes(s.mark)?'Member':c.owner!==c.me?'Founder invites':s.invited?'Invited':c.roster.length>=24?'Full':''
+      node.append(row(el('span',c.name,'grow'),status?el('span',status,'hint'):invite))
+    }
+    if(s.plan) {
+      node.append(row(el('span','War · '+warTeam(s.plan),'grow'),
+        btn('Accept',()=>{
+          this.profile.warSide=s.plan;this.save()
+          const text='Meet in Clan War · '+warTeam(s.plan)
+          if(this.direct(s,'chat',{chat:text}))this.record(s,true,text)
+          s.plan=0;this.connectionTools(s)
+          this.feedback('Side saved. Choose Clan War in the lobby.')
+        },'ok'),btn('Decline',()=>{s.plan=0;this.connectionTools(s)})))
+    } else {
+      node.append(row(el('span','War invite','grow'),...[1,2].map(side=>btn(warTeam(side),()=>{
+        if(!this.direct(s,'war',{side})) return this.feedback('War invite failed.')
+        this.profile.warSide=side
+        this.record(s,true,'Clan War invite · '+warTeam(side))
+        this.feedback('Both select Clan War and '+warTeam(side)+' in the lobby.')
+      },'compact'))))
+    }
+  }
+  listRiders() {
+    if(!this.list || !this.status) return
+    this.status.textContent=!this.available?'Direct chat needs WebRTC and a secure connection.':!this.me?'Join a live heat to connect with other people.':'Your arena ID is '+this.me.alias+'. '+(this.people.length?'Invite one rider at a time.':'Waiting for another human rider.')
+    this.list.replaceChildren()
+    if(!this.available) return
+    const term=this.filter?.value.trim().toLowerCase()||''
+    for(const p of this.people.filter(p=>p.alias.toLowerCase().includes(term)).slice(0,40))
+      this.list.append(row(el('span',p.alias,'grow'),btn('Invite',()=>this.invite(p),'ok')))
+  }
+  render() {
+    this.badge()
+    const root=this.dialog
+    if(this.clanPage) return this.clanPanel(root)
+    root.replaceChildren(row(el('h2','Friends & chat','grow'),btn('Close',()=>this.close(),'compact')))
+    this.msg=el('p','','warning')
+    root.append(this.msg)
+    const s=this.s
+    if(!s) {
+      if(this.history) {
+        const f=this.history
+        root.append(el('p',f.label+' • Saved on this device'))
+        this.log=el('div','','log')
+        root.append(this.log)
+        this.logs(f.log)
+        const forget=btn('Forget friend',()=>{
+          if(forget.textContent==='Forget friend') {forget.textContent='Erase local chat too?';return}
+          this.friends.splice(this.friends.indexOf(f),1)
+          this.save()
+          this.history=null
+          this.render()
+        },'end')
+        root.append(row(btn('Back',()=>{this.history=null;this.render()}),forget))
+        return
+      }
+      this.msg.textContent=this.note||''
+      this.status=el('p')
+      this.filter=input('Find a pilot number',20)
+      this.filter.oninput=()=>this.listRiders()
+      this.list=el('div','','riders')
+      const invites=btn('',()=>{this.profile.noInvites=!this.profile.noInvites;this.save();label()},'compact')
+      const label=()=>{invites.textContent=this.profile.noInvites?'Invites off':'Invites on'}
+      label()
+      root.append(this.status,row(this.filter,invites),this.list)
+      this.listRiders()
+      root.append(el('p','Connecting shares your network address with that rider and uses Cloudflare STUN for discovery. Messages and audio travel directly between devices.','hint'))
+      if(this.friends.length) {
+        root.append(el('div','SAVED HERE','eyebrow'),el('p','Invite their current pilot number to reconnect. This device checks their key.','hint'))
+        for(const friend of this.friends)
+          root.append(row(el('span',friend.label,'grow'),btn('History',()=>{this.history=friend;this.render()},'compact')))
+      }
+      return
+    }
+    const alias=s.peer.alias
+    if(s.phase==='invite') {
+      root.append(el('p',alias+' invited you to a direct chat.'),el('p','Accepting shares your network address with this rider and uses Cloudflare STUN for discovery. Text and voice run directly between devices. Your microphone starts off.','hint'),
+        row(btn('Accept',()=>this.connect(s,false),'ok'),btn('Decline',()=>this.finish())))
+      return
+    }
+    if(s.phase!=='connected') {
+      root.append(el('p',(s.phase==='waiting'?'Waiting for ':'Connecting to ')+alias+'…'),row(btn('Cancel',()=>this.finish())))
+      return
+    }
+    root.append(el('div',s.friend?'SAVED FRIEND  /  '+alias:'DIRECT  /  '+alias,'eyebrow'))
+    const nickname=input('Local nickname',22)
+    nickname.value=s.friend?.label||alias
+    root.append(row(nickname,btn(s.friend?'Rename':'Add friend',()=>{
+      if(!s.friend) {
+        if(this.friends.length>=40) return this.feedback('Remove a saved friend to make room.')
+        s.friend={key:s.pub,log:s.log}
+        this.friends.unshift(s.friend)
+      }
+      s.friend.label=nickname.value.trim()||alias
+      this.confirmFriend(s)
+      this.save()
+      this.render()
+    })))
+    this.crewActions=el('div')
+    root.append(this.crewActions)
+    this.connectionTools(s)
+    this.log=el('div','','log')
+    this.log.setAttribute('role','log')
+    root.append(this.log)
+    this.logs(s.log)
+    const box=input('Direct message',280)
+    const form=el('form','','row')
+    form.style.width='100%'
+    const submit=btn('Send',null,'ok')
+    submit.type='submit'
+    form.append(box,submit)
+    form.onsubmit=e=>{
+      e.preventDefault()
+      const text=box.value.trim()
+      if(!text||this.s!==s) return
+      if(s.dc.readyState!=='open'||s.dc.bufferedAmount>65536) return this.feedback('Connection busy. Try again.')
+      if(performance.now()-(s.lastSend||-1000)<260) return
+      try {s.dc.send(JSON.stringify({chat:text}))} catch {return this.feedback('Message not sent.')}
+      s.lastSend=performance.now()
+      this.record(s,true,text)
+      box.value=''
+    }
+    this.micButton=btn('Mic off',()=>this.mic(s))
+    this.hearButton=btn('Listen',async()=>{
+      if(s.sound) {s.audio.muted=true;s.sound=false}
+      else {
+        try {s.audio.muted=false;await s.audio.play();s.sound=true}
+        catch {s.audio.muted=true;this.feedback('Unable to play audio. Try Listen again.')}
+      }
+      this.voice(s)
+    })
+    this.micButton.setAttribute('aria-description','Switch your microphone on or off')
+    this.hearButton.setAttribute('aria-description','Listen to the other rider or mute them')
+    const controls=row(this.micButton,this.hearButton,btn('Disconnect',()=>this.finish(),'end'))
+    controls.classList.add('voice')
+    root.append(form,controls,el('p','Mic and listening stay active while riding. Disconnect to end both. Save a friend to keep your last 30 messages here.','hint'))
+    this.voice(s)
+  }
+}
