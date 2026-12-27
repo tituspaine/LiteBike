@@ -1,3 +1,4 @@
+import {Chase} from './dynamics.js'
 import {bearing,wrap,dx as vx,dz as vz} from './heading.js'
 import * as T from 'three'
 import {effects} from './effects.js'
@@ -49,6 +50,7 @@ function fences(scene){
         varying vec4 tint,v;
         varying vec2 world;
         uniform float overhead;
+        uniform vec2 player;
         void main(){
           vec2 delta=segment.zw-segment.xy;
           vec2 axis=normalize(delta);
@@ -56,8 +58,21 @@ function fences(scene){
           float halfWidth=${glow?'2.0':'mix(.115,.31,overhead)'};
           world=mix(segment.xy,segment.zw,position.x) + perp*position.z*halfWidth
             + axis*(position.x-.5)*.052;
-          vec4 mv=viewMatrix*vec4(world.x,.027+position.y*1.88,world.y,1.);
-          v=vec4(dot(world,axis),position.y,position.z,-mv.z);
+          float h=1.88;
+          ${glow?'':`
+          if(paint.a>.5&&overhead<.5){
+            // Taper both side edges and the cap together at the tail.
+            // Adjacent curved segments use the same endpoint height.
+            vec2 rel=mix(segment.xy,segment.zw,position.x)-player;
+            vec2 rear=cameraPosition.xz-player;
+            rear/=max(.001,length(rear));
+            float aft=dot(rear,rel);
+            float inset=abs(dot(rel,vec2(-rear.y,rear.x)));
+            float proximity=1.-smoothstep(.48,1.95,inset);
+            h-=1.38*proximity*smoothstep(.1,1.75,aft);
+          }`}
+          vec4 mv=viewMatrix*vec4(world.x,.027+position.y*h,world.y,1.);
+          v=vec4(world.x+world.y,position.y,position.z,-mv.z);
           tint=paint;
           gl_Position=projectionMatrix*mv;
         }`,
@@ -77,24 +92,31 @@ function fences(scene){
           // Bloom falls across the floor in two soft bands.
           float glow=1.-across;
           float reflection=.33+.1*sin(u*.7-clock*3.7)+.07*sin(across*100.+u*1.7);
-          gl_FragColor=vec4(c,reflection*glow*glow*(1.-smoothstep(26.,99.,dist)));
+          float direct=own*(1.-overhead);
+          float nearBike=smoothstep(1.93,3.97,distance(world,player));
+          float flux=direct*(1.-smoothstep(.015,.115,across));
+          gl_FragColor=vec4(c+vec3(.18*flux),
+            (reflection*glow*glow+.68*flux)*(1.-smoothstep(26.,99.,dist))*mix(1.,nearBike,direct));
           `:`
           float proximity=1.-smoothstep(20.,82.,dist);
-          float dash=1.-smoothstep(.54,.60,fract(u*.48-clock*.39));
-          float trim=1.-smoothstep(.024,.063,abs(y-.78));
-          float glow=pow(abs(2.*y-1.),5.);
-          float edge=1.-smoothstep(.02,.047,min(y,1.-y));
-          float flare=pow(max(0.,sin(u*.92-clock*4.8)),14.);
-          float line=.063*step(.74,fract(y*24.));
-          float danger=step(.64,fract(u*.87-y*.8))*step(.22,y)*step(y,.48);
-          vec3 body=c*(.43+.23*y+.39*glow+line+flare*.18);
-          body+=mix(c*trim*.31+vec3(.98,.43,.18)*danger*.46,vec3(.84)*trim*dash,own)*proximity;
-          body+=mix(vec3(.5,.38,.33),vec3(.66),own)*edge;
-          if(y>.999) {
-            float inner=1.-smoothstep(.3,.65,across);
-            body=c*(.9+.13*flare)+vec3(mix(.37,.74*dash,own))*inner;
+          // Continuous glass with a travelling light band. Anchor it to
+          // world space to avoid a jump at every small steering correction.
+          float rim=min(y,1.-y);
+          float edge=1.-smoothstep(.012,.041,rim);
+          float strand=1.-smoothstep(.003,.014,abs(y-.86));
+          float core=1.-smoothstep(.0,.32,rim);
+          float sweep=sin(u*.41-clock*3.1);
+          float pulse=smoothstep(.62,1.,sweep);
+          float grid=1.-smoothstep(.015,.042,abs(fract(u*.26)-.5));
+          float danger=smoothstep(.35,.48,fract(u*.84-y*.87))*step(.15,y)*step(y,.24);
+          vec3 body=c*(.39+.25*y+core*core*.46+grid*.13+pulse*.16);
+          body+=c*(.33*strand+.22*danger*(1.-own))*proximity;
+          body+=vec3(1.,.98,.93)*(.42*edge+.24*strand+.25*pulse*core);
+          if(y>.999){
+            float inner=1.-smoothstep(.18,.68,across);
+            body=c*(.93+.16*pulse)+vec3(.54+.23*own)*inner;
           }
-          body=mix(body,vec3(.15,.10,.27),smoothstep(62.,340.,dist)*.6);
+          body=mix(body,vec3(.15,.10,.27),smoothstep(62.,300.,dist)*.57);
           // Reveal the rider if an existing barrier sweeps between it and
           // the chase camera during a corner. Forward hazards stay solid.
           vec2 back=cameraPosition.xz-player;
@@ -104,13 +126,7 @@ function fences(scene){
           float behind=smoothstep(.1,1.7,aft);
           float sight=1.-smoothstep(.60,1.75,abs(dot(rel,vec2(-back.y,back.x))));
           float fade=(1.-overhead)*behind*sight;
-          // Taper the wall down to the active rear emitter. Keep the wheel
-          // and the line of sight clear while the camera swings into place.
-          float drop=own*fade;
-          float height=mix(1.,.39,drop);
-          if(y>height+.002)discard;
-          body+=vec3(.4)*drop*step(height-.02,y);
-          gl_FragColor=vec4(body,(.87+.095*edge)*mix(1.,mix(.09,.64,own),fade));
+          gl_FragColor=vec4(body,(.76+.20*edge)*mix(1.,mix(.09,.64,own),fade));
           `}
         }`
     })
@@ -124,12 +140,16 @@ function fences(scene){
   }
   const wall=build(false), light=build(true)
   const active=new Map()
-  return (f,t,overhead)=>{
+  return (f,t,overhead,camera)=>{
     wall.visible=light.visible=!!f
     if(!f)return
     uniforms.clock.value=reduced?0:t
     uniforms.overhead.value=overhead?1:0
     uniforms.player.value.set(f.me.x,f.me.z)
+    // Cull only segments fully behind the chase camera. Allow for the
+    // floor halo and camera tilt, including during recoil and a bank.
+    const a=camera.matrixWorldInverse.elements
+    const nx=a[2],nz=a[10],back=2.3-a[14]+2*Math.abs(a[6])
     active.clear()
     for(const b of f.players)if(!b.dead&&!b.out)active.set(b.id,1.9)
     let k=0
@@ -147,6 +167,7 @@ function fences(scene){
         active.delete(r.id)
       }
       if(x===x2&&z===z2)continue
+      if(!overhead&&x*nx+z*nz>back&&x2*nx+z2*nz>back)continue
       if(k===data.length)break
       const c=paints[r.color]
       data[k++]=x;data[k++]=z;data[k++]=x2;data[k++]=z2
@@ -181,18 +202,21 @@ export class Display{
     this.cycle.add(bike,shadow());scene.add(this.cycle)
     this.world.reflect(bike)
     this.walls=fences(scene);this.effects=effects(scene,COLORS)
-    this.pool=[];this.debris=[];this.boost=0;this.shake=0;this.quality='Auto';this.limit=cheap?1.55:1.65
+    this.pool=[];this.boost=0;this.quality='Auto';this.limit=cheap?1.28:1.55
+    this.chase=new Chase()
+    this.previewUntil=0;this.hitUntil=0;this.near=[];this.prepToken=0
     this.track=false;this.tactical=false;this.small=cheap
-    this.ceiling=cheap?1.55:1.65
+    this.ceiling=cheap?1.52:1.65
     this.table=new Turntable(reduced);this.showing=true
     this.labels=[];this.resize()
   }
   inLobby(showing){
     if(this.showing===showing)return
     this.showing=showing
+    this.prepToken++;this.previewUntil=this.hitUntil=0;this.chase.fresh=true
     if(!showing){
       this.bike.userData.showroom?.(false)
-      this.bike.userData.race(this.quality==='Low'||this.quality==='Auto'&&this.limit<1.19)
+      this.bike.userData.race(true)
     }else{
       this.bike.userData.race(false)
       this.bike.userData.showroom?.(true)
@@ -206,8 +230,10 @@ export class Display{
     // The turntable gets its own pixel budget. Entering a race immediately
     // restores the adaptive limit, including the last automatic reduction.
     const ratio=this.showing?
-      Math.min(Math.max(cheap?2.25:1.35,devicePixelRatio),cheap?3:2,Math.sqrt((cheap?2600000:4800000)/(w*h))):
+      Math.min(Math.max(cheap?1.85:1.35,devicePixelRatio),cheap?(this.quality==='Low'?1.5:this.table.inspect?2.75:2):2,
+        Math.sqrt((cheap?(this.table.inspect?2250000:1450000):4000000)/(w*h))):
       Math.min(devicePixelRatio,this.limit,Math.sqrt((cheap?1400000:3000000)/(w*h)))
+    this.expanded=this.table.inspect
     if(this.drawW!==w||this.drawH!==h||ratio!==this.ratio){
       this.renderer.setDrawingBufferSize(w,h,ratio)
       this.ratio=ratio;this.drawW=w;this.drawH=h
@@ -218,7 +244,7 @@ export class Display{
     }
   }
   setQuality(q){
-    this.quality=q;this.limit=q==='High'?2:q==='Low'?.85:this.ceiling
+    this.quality=q;this.limit=q==='High'?(cheap?1.78:2):q==='Low'?.88:cheap?1.28:1.55
     this.renderer.shadowMap.enabled=!cheap&&q!=='Low';this.resize()
   }
   tint(color){this.bike.userData.tint(COLORS[color])}
@@ -257,6 +283,7 @@ export class Display{
   dock(time){
     const {camera:c,cycle,bike}=this,ratio=this.w/this.h,mobile=ratio<=1
     const table=this.table,large=table.inspect
+    if(this.expanded!==large)this.resize()
     table.step(time*1000)
     cycle.position.set(0,0,0);cycle.rotation.set(0,table.yaw,0);bike.rotation.set(0,0,0);bike.position.y=0
     const angle=.53,range=mobile?8.7:7.72,tilt=table.pitch
@@ -275,7 +302,7 @@ export class Display{
     if(this.track){
       this.track=false;this.walls(null);cycle.visible=true;this.knockedOut=false
       for(const b of this.pool)b.visible=false
-      this.debris.length=0;this.boost=0;this.shake=0
+      this.chase.fresh=true;this.boost=0
     }
   }
   // A touch stick is relative to the camera. For a mouse, project the
@@ -287,40 +314,74 @@ export class Display{
     const length=Math.min(500,(c.position.y-1.15)/Math.max(.001,-tmp.y))
     return bearing(c.position.x+tmp.x*length-m.x,c.position.z+tmp.z*length-m.z)
   }
+  prep(f,t){
+    const token=++this.prepToken
+    const warm=()=>{
+      if(token!==this.prepToken||this.showing||this.track||this.renderer.getContext().isContextLost())return
+      const c=this.camera
+      c.position.set(0,3.8,7);c.lookAt(0,.96,-5);c.fov=59
+      c.updateProjectionMatrix();c.updateMatrixWorld()
+      // Compile the common opponent program before another bike enters
+      // view for the first time. All five rider meshes share geometry.
+      if(!this.pool.length){
+        const other=makeBike(COLORS[1],false)
+        other.visible=false;this.pool.push(other);this.scene.add(other)
+      }
+      this.world.update(c,t,f.size,false)
+      this.objectives(f,t)
+      this.renderer.compileAsync?.(this.scene,c).catch(()=>{})
+    }
+    if(window.requestIdleCallback)window.requestIdleCallback(warm,{timeout:950})
+    else setTimeout(warm,155)
+  }
+  trigger(m,bearing,t){
+    if(!m||m.dead||m.shield>0)return
+    this.previewUntil=t+.38
+    if(!reduced)this.chase.kick=m.weapon===1?.12:m.weapon===2?.095:.052
+    this.effects.ignite?.(m,bearing??m.dir,t)
+  }
   race(f,dt,t){
-    const {me:m}=f,{camera:c,cycle,bike,w,h}=this
-    this.bike.userData.race(this.quality==='Low'||this.quality==='Auto'&&this.limit<1.19)
+    const m=f.me,{camera:c,cycle,bike,w,h,chase}=this
     const inactive=!!(m.dead||m.out)
     const hold=inactive&&this.track
-    const dir=-m.dir*PI/2, jump=!this.track||this.knockedOut||this.deaths!==m.deaths||Math.hypot(cycle.position.x-m.x,cycle.position.z-m.z)>32
-    this.track=true;this.deaths=m.deaths
+    if(!this.track||this.knockedOut)chase.fresh=true
+    this.track=true
     this.knockedOut=inactive
     cycle.visible=!inactive
+    for(const event of f.events){
+      if(event.type==='shot'&&event.id===m.id){
+        const hit=event.rays.find(ray=>ray[4])
+        if(hit){this.hitUntil=t+.21;this.hitX=hit[2];this.hitZ=hit[3]}
+        if(!reduced&&t>this.previewUntil)chase.kick=event.weapon===1?.12:.055
+      }else if(event.type==='crash'&&event.id===m.id){
+        this.previewUntil=0
+      }
+    }
     if(!hold){
-      if(jump){this.angle=dir;this.shake=0;this.boost=0;this.bank=0}
-      let delta=Math.atan2(Math.sin(dir-this.angle),Math.cos(dir-this.angle))
-      this.angle+=delta*(1-Math.exp(-dt*(reduced?100:28)))
-      this.boost+=((m.boost>0?1:0)-this.boost)*(1-Math.exp(-dt*10))
-      this.shake*=Math.exp(-dt*8)
-      cycle.position.set(m.x,0,m.z);cycle.rotation.y=dir-Math.sin(dir-this.angle)*.43
-      const bank=cap(delta*.25-.44*(m.steering||0),-.50,.50)
-      this.bank+=(bank-this.bank)*(1-Math.exp(-dt*14))
-      bike.rotation.z=reduced?0:this.bank
-      bike.position.y=reduced?0:.072*Math.abs(this.bank)
-      bike.userData.update?.(dt,m.speed,t)
-      const rush=m.speed/(m.boost>0?2:1)>45?1:0
-      const wide=cap((w/h-1.6)*1.6,0,1)
-      const back=7.27-.48*wide+this.boost*1.14+rush*.93
+      chase.step(m,dt,reduced)
+      this.angle=chase.look
+      this.boost=chase.throttle
+      const x=chase.x,z=chase.z
+      cycle.position.set(x,0,z);cycle.rotation.y=chase.bodyYaw
+      const roll=chase.bank
+      bike.rotation.z=roll
+      bike.rotation.x=reduced?0:chase.fork*.4-chase.kick*.12+.014*this.boost
+      bike.position.y=chase.fork+.035*Math.abs(roll)
+      bike.userData.update?.(dt,m.speed,t,roll,this.boost)
+      const rush=f.speed>45?1:0
+      const wide=cap((w/h-1.6)*1.5,0,1)
+      const back=6.98-.32*wide+this.boost*.82+rush*.69
       c.up.set(0,1,0)
       if(this.tactical){
-        c.position.set(m.x,62,m.z+.001);c.lookAt(m.x,0,m.z)
+        c.position.set(x,62,z+.001);c.lookAt(x,0,z)
         c.fov=74
       }else{
-        const s=Math.sin(this.angle),u=Math.cos(this.angle)
-        c.position.set(m.x+s*back,4.02-.45*wide+rush*1.22+this.shake*Math.random(),m.z+u*back)
-        c.lookAt(m.x-4.65*s,.91,m.z-4.65*u)
-        if(!reduced)c.rotateZ(-delta*.028)
-        c.fov=(w<h?77:59-3*wide+rush*6)+this.boost*(reduced?2:8)
+        const sn=Math.sin(this.angle),cs=Math.cos(this.angle)
+        const height=3.42-.24*wide+rush*.9+this.boost*.31
+        c.position.set(x+sn*back+cs*chase.shift,height+chase.fork*.36+chase.kick,z+cs*back-sn*chase.shift)
+        c.lookAt(x-5.45*sn-cs*chase.shift*.48,.83,z-5.45*cs+sn*chase.shift*.48)
+        if(!reduced)c.rotateZ(-chase.roll)
+        c.fov=(w<h?76:56-2.5*wide+rush*6)+this.boost*(reduced?2:8)
       }
     }else this.boost=0
     if(m.out&&!f.result){
@@ -329,9 +390,9 @@ export class Display{
       c.lookAt(0,0,0);c.fov=74
     }
     c.updateProjectionMatrix();c.updateMatrixWorld()
-    this.walls(f,t,this.tactical||m.out)
+    this.walls(f,t,this.tactical||m.out,c)
     let j=0
-    const near=[]
+    const near=this.near;near.length=0
     this.labels.length=0
     const compact=cheap||h<540||w<950
     for(const p of f.players){
@@ -349,6 +410,7 @@ export class Display{
       if(!b){b=makeBike(COLORS[p.color],false);this.pool[j]=b;this.scene.add(b)}
       b.userData.configure?.(p.model,p.kit)
       b.visible=true;b.position.set(p.x,0,p.z);b.rotation.set(0,-p.dir*PI/2,reduced?0:-.4*(p.steering||0),'YXZ')
+      b.userData.update?.(dt,p.speed,t,p.steering?-.4*p.steering:0,p.boost>0?1:0)
       if(b.userData.paint!==p.color){b.userData.paint=p.color;b.userData.tint(COLORS[p.color])}
       j++
       // Small chevrons track bikes. Names are reserved for close riders
@@ -376,31 +438,24 @@ export class Display{
       ctx.lineWidth=2;ctx.strokeStyle=ally?'#7cecff':m.team?'#ff758a':color;ctx.stroke()
     }
     for(;j<this.pool.length;j++)this.pool[j].visible=false
-    for(const e of f.events){
-      if(e.type==='shot'&&!reduced){
-        if(e.id===m.id)this.shake=Math.max(this.shake,e.weapon===1?.10:.038)
-        for(const [x,z,X,Z,hit] of e.rays){
-          if(this.debris.length>120||(X-m.x)**2+(Z-m.z)**2>65**2)continue
-          for(let k=0;k<(hit?10:3);k++){
-            const q=Math.random()*tau,speed=3+Math.random()*8
-            this.debris.push({x:X,y:1.15,z:Z,vx:Math.cos(q)*speed,vy:2+Math.random()*5,vz:Math.sin(q)*speed,life:.12+.14*Math.random(),c:hit?'#ffd36c':COLORS[e.color]})
-          }
-        }
+    // A narrow hit cross is only drawn for a confirmed server hit.
+    if(this.hitUntil>t){
+      const alpha=Math.min(1,(this.hitUntil-t)*8)
+      tmp.set(this.hitX,1.15,this.hitZ).project(c)
+      const visible=tmp.z>0&&tmp.z<1&&Math.abs(tmp.x)<.92&&Math.abs(tmp.y)<.8
+      ctx.save()
+      if(visible)ctx.translate((1+tmp.x)*.5*w,(1-tmp.y)*.5*h)
+      else{
+        const angle=bearing(this.hitX-m.x,this.hitZ-m.z)*PI/2+(this.tactical?0:this.angle)
+        ctx.translate(w*.5+Math.sin(angle)*h*.19,h*(.676-.166*Math.cos(angle)))
       }
-      if(e.type!=='crash')continue
-      if(e.id===m.id&&!reduced)this.shake=.42
-      if(Math.hypot(e.x-m.x,e.z-m.z)>100||this.debris.length>120||reduced)continue
-      for(let k=0;k<(e.id===m.id?56:24);k++)this.debris.push({x:e.x,y:1.3,z:e.z,vx:(Math.random()-.5)*20,vy:Math.random()*12,vz:(Math.random()-.5)*20,life:.65,c:COLORS[e.color]})
-    }
-    ctx.lineWidth=2
-    for(let i=this.debris.length-1;i>=0;i--){
-      const a=this.debris[i];a.life-=dt
-      if(a.life<=0){this.debris.splice(i,1);continue}
-      tmp.set(a.x,a.y,a.z).project(c)
-      a.x+=a.vx*dt;a.z+=a.vz*dt;a.y+=a.vy*dt;a.vy-=25*dt
-      if(tmp.z>1||tmp.z<0)continue
-      ctx.beginPath();ctx.moveTo((1+tmp.x)*w/2,(1-tmp.y)*h/2);tmp.set(a.x,a.y,a.z).project(c)
-      ctx.lineTo((1+tmp.x)*w/2,(1-tmp.y)*h/2);ctx.strokeStyle=a.c;ctx.stroke()
+      ctx.strokeStyle='rgba(255,236,178,'+alpha+')';ctx.lineWidth=2
+      ctx.beginPath()
+      for(let k=0;k<4;k++){
+        const o=1+(1-alpha)*6
+        ctx.moveTo(4+o,4+o);ctx.lineTo(10+o,10+o);ctx.rotate(PI/2)
+      }
+      ctx.stroke();ctx.restore()
     }
     // A small sight floats on the firing plane. When aiming behind the
     // chase camera it becomes a bearing marker beside the rear wheel.
@@ -426,18 +481,20 @@ export class Display{
       ctx.restore()
     }
     if(this.boost>.12&&!reduced&&this.quality!=='Low'){
-      ctx.strokeStyle='rgba(220,247,255,'+this.boost*.4+')';ctx.lineWidth=1.25
-      for(let i=0;i<48;i++){
-        const a=8.36*i, r=(i*.31+t*2.2)%1*.32+.32, x=Math.cos(a)*w,y=Math.sin(a)*h
-        ctx.beginPath();ctx.moveTo(w/2+x*r,h/2+y*r);ctx.lineTo(w/2+x*(r+.08),h/2+y*(r+.08));ctx.stroke()
+      ctx.strokeStyle='rgba(212,235,255,'+this.boost*.31+')';ctx.lineWidth=1.25
+      ctx.beginPath()
+      for(let i=0;i<22;i++){
+        const a=8.36*i,r=(i*.31+t*2.24)%1*.26+.386,x=Math.cos(a)*w,y=Math.sin(a)*h
+        ctx.moveTo(w/2+x*r,h/2+y*r);ctx.lineTo(w/2+x*(r+.09),h/2+y*(r+.09))
       }
+      ctx.stroke()
     }
   }
   draw(f,dt,t){
-    ctx.clearRect(0,0,this.w,this.h)
+    if(f?.me||this.track)ctx.clearRect(0,0,this.w,this.h)
     if(f?.me)this.race(f,dt,t);else this.dock(t)
     if(!f?.me)this.bike.userData.update?.(dt,0,t)
-    this.objectives(f,t);this.effects(f,t)
+    this.objectives(f,t);this.effects(f,t,this.previewUntil,this.chase,reduced)
     if(!f?.me)this.camera.updateMatrixWorld()
     this.world.update(this.camera,t,f?.size||256,!f?.me)
     this.renderer.render(this.scene,this.camera)

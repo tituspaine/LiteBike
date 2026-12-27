@@ -1,0 +1,55 @@
+/* Team reveals use the same camera for the entire field. Reserve the
+   lower third for legible pilot and vehicle identifiers, including on iOS. */
+#introShow:is(.opponents,.homeLineup):not(.flat) {
+  --team:#89dcff;
+  --base:max(var(--bottom),3.8dvh);
+  text-shadow:0 2px 7px #040812;
+  background:linear-gradient(180deg,#03050dcb 0%,#03050d47 18%,transparent 30%,transparent 65%,#030611c9 88%,#030611fa);
+}
+#introShow.opponents:not(.flat){--team:#ffa079}
+#introShow:is(.opponents,.homeLineup):not(.flat) #lineup {
+  inset:auto var(--right) calc(var(--base) + 2.2em) var(--left);
+  grid-template-columns:repeat(var(--seats),minmax(0,1fr));
+  gap:.62em;max-width:185dvh;margin:auto;
+}
+#introShow:not(.flat) .starter{border:0;min-width:0;text-align:center}
+#introShow:not(.flat) .starter :is(.badge,.machine){
+  position:static;display:block;transform:none;max-width:100%;width:100%;padding:0;
+  background:transparent;clip-path:none;border:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+#introShow:not(.flat) .starter .badge strong {
+  color:white;font-size:clamp(13px,3.9dvh,32px);font-style:italic;letter-spacing:.01em;
+}
+#introShow:not(.flat) .starter .badge strong:before {
+  content:"";display:inline-block;width:.29em;height:.81em;margin-right:.44em;
+  background:var(--ink);box-shadow:.17em 0 0 #ffffff40;transform:skewX(-13deg);vertical-align:-.025em;
+}
+#introShow:not(.flat) .starter .machine {
+  font-size:clamp(9px,2.57dvh,19px);letter-spacing:.087em;font-style:normal;color:#ced5e4;
+}
+#introShow:not(.flat) .starter .badge small{margin:.12em 0 .16em;color:var(--ink);font-size:1em}
+#introShow:is(.opponents,.homeLineup) #introFoot {
+  font-size:.95em;bottom:var(--base);border-top:1px solid #ffffff45;padding-top:.62em;line-height:1;
+}
+#introShow:is(.opponents,.homeLineup) :is(#introCount,#introKicker){color:var(--team)}
+#introShow:is(.opponents,.homeLineup) #introBar{background:var(--team)}
+#introShow:is(.opponents,.homeLineup) #introTitle {
+  font-size:clamp(21px,6.3dvh,62px);white-space:nowrap;text-overflow:ellipsis;overflow:hidden;
+}
+@media(prefers-reduced-motion:no-preference){
+  #introShow:not(.flat) .starter{animation:seatIn .33s cubic-bezier(.21,.72,.32,1) both}
+  #introShow:not(.flat) .starter:nth-child(2){animation-delay:.05s}
+  #introShow:not(.flat) .starter:nth-child(3){animation-delay:.1s}
+  #introShow:not(.flat) .starter:nth-child(4){animation-delay:.15s}
+  #introShow:not(.flat) .starter:nth-child(5){animation-delay:.2s}
+  @keyframes seatIn{from{opacity:0;transform:translateY(1.12em)}to{opacity:1;transform:translateY(0)}}
+}
+@media(max-width:680px){
+  #introShow:not(.flat) .starter .machine{font-size:8px;letter-spacing:.02em}
+  #introShow:not(.flat) .starter .badge small{font-size:.82em}
+}
+#introShow:not(.flat) #lineup.crowded:not(.featured) strong{font-size:clamp(10px,min(1.61vw,3.53dvh),24px)}
+#introShow:not(.flat) #lineup.featured{display:block;max-width:none}
+#introShow:not(.flat) #lineup.featured .starter:not(.lead){display:none}
+#introShow:not(.flat) #lineup.featured .lead :is(.badge,.machine){text-align:left}
+#introShow:not(.flat) #lineup.featured .lead strong{font-size:clamp(17px,5.1dvh,42px)}

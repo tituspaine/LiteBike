@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {makeBike} from './bike.js'
 import {district} from './district.js'
 
 function canvas(width, height) {
@@ -9,7 +10,7 @@ function canvas(width, height) {
 }
 
 // Draw one seamless strip of the city at startup. Its alpha channel lets the
-// sun, cloud field, orbital track and traffic move behind individual spires.
+// sun, clouds and orbital track remain visible behind individual spires.
 function cityTexture(low) {
   const w = 4096, h = 1024, scale = low ? 0.5 : 1
   const c = canvas(w * scale, h * scale)
@@ -155,7 +156,7 @@ function cityTexture(low) {
 }
 
 // Reflect a real range of radiance rather than clipping the softboxes to
-// white. PMREM filters this one equirectangular map by material roughness.
+// white. The body shader filters these light banks by material roughness.
 function studioTexture(){
   const width=512,height=256,c=canvas(width,height)
   const g=c.createLinearGradient(0,0,0,height)
@@ -189,7 +190,8 @@ function studioTexture(){
   const t=new T.DataTexture(hdr,width,height,T.RGBAFormat,T.HalfFloatType)
   t.mapping=T.EquirectangularReflectionMapping
   t.colorSpace=T.LinearSRGBColorSpace
-  t.minFilter=t.magFilter=T.LinearFilter
+  t.generateMipmaps=true;t.wrapS=T.RepeatWrapping
+  t.minFilter=T.LinearMipmapLinearFilter;t.magFilter=T.LinearFilter
   t.flipY=true
   t.needsUpdate=true
   return t
@@ -214,7 +216,7 @@ function grainTexture(){
 const atm = /*glsl*/ `
 uniform sampler2D city, grain;
 uniform vec2 ahead;
-uniform float time, menu, base, scaleY, size, stage;
+uniform float base, scaleY, size, stage;
 vec3 palette(vec3 c) {
   if(stage>1.5) return vec3(c.r*1.12+c.b*.18,c.g*.65+c.r*.115,c.b*.46);
   if(stage>.5) return vec3(c.b*.35+c.g*.3,c.r*.83+c.g*.24,c.b*.94+c.g*.26);
@@ -240,16 +242,59 @@ vec3 skyLight(float a,float h){
 `
 const skyFragment=atm+/*glsl*/ `
 varying vec3 vDir;
+// High-frequency relief belongs in the panorama bake, never in the racing
+// pass. Vary the angular scale at each octave to avoid vertical banding.
+float rock(vec2 p){
+  return .52*noiseT(p)+.266*noiseT(p*2.22)+.142*noiseT(p*4.57)+.072*noiseT(p*9.15);
+}
+vec3 alpine(vec2 uv){
+  float a=uv.x,h=uv.y;
+  bool ice=stage<1.5;
+  vec2 q=vec2(cos(a),sin(a));
+  float sun=pow(max(0.,dot(q,vec2(.947,.32))),6.);
+  float halo=length(vec2(q.x-.947,q.y-.32))+abs(h-.24)*.66;
+  vec3 low=ice?vec3(.84,.92,1.):vec3(.94,.37,.156);
+  vec3 high=ice?vec3(.074,.245,.493):vec3(.117,.084,.146);
+  vec3 col=mix(low,high,smoothstep(.04,.49,h));
+  vec2 field=vec2(.07957747*a+h*.094,h*.289);
+  float cloud=rock(field+vec2(0.,rock(field*.84)*.02));
+  float fade=smoothstep(.34,.70,cloud);
+  col=mix(col,ice?vec3(.88,.93,1.):vec3(.247,.14,.14),fade*.78);
+  col+=vec3(1.,.53,.20)*.61*sun;
+  col+=vec3(1.,.81,.6)*exp(-22.*halo)*1.54;
+  for(int i=0;i<3;i++){
+    float layer=float(i);
+    vec2 x=q*(.047+layer*.014)+vec2(.265*layer,.36);
+    float ridge=abs(rock(x)-.46);
+    float peak=.132+.25*ridge-.044*layer+.085*(noiseT(x*2.)-.5)
+      +.11*(noiseT(x*.63)-.5)+.02*(noiseT(x*5.3)-.5);
+    if(!ice)peak*=.65;
+    float relief=peak-h;
+    vec2 stone=vec2(a*.28+layer*1.13,h*.29);
+    stone.x+=h*sin(a*17.+layer)*.17;
+    float strata=rock(stone)+.1*noiseT(stone*vec2(11.,3.6));
+    float facing=clamp(.286+(noiseT(x*1.42)-.5)*.81+.38*sin(32.*a+layer*14.+h*13.)+strata*.29,0.,1.);
+    float snow=smoothstep(.51,.62,strata+facing*.11-relief*1.5);
+    vec3 rockLight=ice?vec3(.183,.307,.459):vec3(.153,.12,.169);
+    vec3 snowLight=ice?vec3(.75,.85,.917):vec3(.484,.245,.198);
+    vec3 face=mix(rockLight,snowLight,snow)*(.64+.49*facing);
+    face+=vec3(1.,.56,.26)*sun*.32;
+    face=mix(face,low,min(.91,.125+(2.-layer)*.157+.54*(1.-smoothstep(.0,.188,h))));
+    col=mix(col,face,smoothstep(-.001,.001,relief));
+  }
+  return col;
+}
 void main(){
-  #ifdef BAKE_SKY
   float a=vDir.x*3.14159265;
   float h=(vDir.y+1.)*.26315789;
-  #else
-  vec3 ray = normalize(vDir);
-  float a = angle(ray.xz);
-  float h = (ray.y/max(.0001,length(ray.xz)) - base)/scaleY;
-  #endif
   vec2 uv = vec2(a,h);
+  if(stage>.5){
+    vec3 mountains=alpine(uv);
+    // Blend only the narrow seam where the azimuth wraps at the rear.
+    if(a>2.98)mountains=mix(mountains,alpine(vec2(a-6.2831853,h)),smoothstep(2.98,3.14159,a));
+    gl_FragColor=vec4(mountains,1.);
+    return;
+  }
   vec3 col=skyLight(a,h);
   // Fine constellations fade out through the lower atmosphere.
   vec2 stars=uv*462.;
@@ -257,17 +302,14 @@ void main(){
   float spark = (1.-smoothstep(.01,.31,length(fract(stars)-.5)))*smoothstep(.989,1.,n);
   col+=vec3(.62,.78,1.)*spark*smoothstep(.115,.285,h);
   vec2 sun=uv-vec2(.012,.135);
-  #ifndef BAKE_SKY
-  sun.x/=min(1.35,scaleY);
-  #endif
   float r=length(sun);
   col+=vec3(1.,.425,.15)*.565*exp(-9.5*r);
   col+=vec3(.89,.46,.22)*.34*exp(-64.*abs(r-.073));
   float disk = 1.-smoothstep(.0725,.0735,r);
   vec3 emit=mix(vec3(1.,.478,.39),vec3(1.,1.,.86),smoothstep(-.082,.058,sun.y));
   col=mix(col,emit,disk);
-  // Cirrus drift and haze across the disk.
-  vec2 p=vec2(a*.13+time*.00048,h*.92);
+  // Cirrus and haze across the disk.
+  vec2 p=vec2(a*.13,h*.92);
   float cloud = noiseT(p)*.45 + noiseT(p*2.3)*.30 + noiseT(p*5.)*.17 + noiseT(p*11.)*.08;
   float cloudCover=smoothstep(.508,.82,cloud);
   col=mix(col,vec3(.835,.51,.58),cloudCover*exp(-abs(h-.13)*6.)*.33);
@@ -279,13 +321,13 @@ void main(){
   float route = h-.235-a*.195-a*a*.26;
   float mask = smoothstep(.07,.37,r)*(1.-smoothstep(.9,1.4,abs(a)));
   col+=vec3(.82,.71,1.)*mask*(.48*exp(-2340.*abs(route))+.173*exp(-1520.*abs(route+.004))+.1*exp(-180.*abs(route)));
-  float ferry = mod(a*.92-time*.005+.105,.245)-.1225;
+  float ferry = mod(a*.92+.105,.245)-.1225;
   col += vec3(.7,.91,1.)*mask*exp(-abs(route)*1409.-abs(ferry)*310.);
 
   // Distant shuttles and running lights.
-  for(int i=0;i<6;++i){
+  for(int i=0;i<2;++i){
     float j=float(i);
-    float u=mod(a+time*(.011+j*.001)*cos(j*3.)+j*.141,.68)-.34;
+    float u=mod(a+j*.141,.68)-.34;
     float v=h-(.055+j*.028+.017*sin(j*24.1))-.009*u;
     vec2 q=vec2(u/.007,v/.0011);
     col=mix(col,vec3(.145,.112,.256),.87*(1.-smoothstep(.77,1.28,length(q))));
@@ -293,16 +335,6 @@ void main(){
     col+=vec3(.59,.62,.95)*.25*exp(-abs(u-.015)*71.-abs(v)*1445.);
   }
 
-  if(stage>.5 && stage<1.5){
-    float ribbon=h-.21-.06*sin(6.*a+time*.13)-.018*sin(a*18.+time*.3);
-    col+=vec3(.29,.52,.31)*exp(-abs(ribbon)*17.)*noiseT(vec2(a*2.,.01*time));
-    col*=1.-.56*(1.-smoothstep(.061,.063,length(sun-vec2(.018,.023))));
-  }else if(stage>1.5){
-    float halo=length(vec2(sun.x+sun.y*.45,sun.y*3.));
-    col+=vec3(.89,.65,.22)*exp(-380.*abs(halo-.128));
-    col*=1.-.97*(1.-smoothstep(.066,.068,r));
-    col+=vec3(1.,.32,.04)*exp(-200.*abs(r-.069));
-  }
   vec4 buildings=skyline(a,h,0.);
   col=mix(col,buildings.rgb,buildings.a);
   col+=vec3(.37,.22,.36)*.31*exp(-26.*abs(h));
@@ -314,12 +346,7 @@ void main(){
 // live directional shadow maps are disabled. The lamp pools rotate with the
 // bike while the platform, its trim and the skylight stay fixed in the world.
 const showroom = /*glsl*/ `
-uniform sampler2D road;
-vec3 street(vec3 col,vec2 p){
-  vec4 paint=texture2D(road,p/(2.*size)+.5);
-  float inside=1.-step(size,max(abs(p.x),abs(p.y)));
-  return mix(col,paint.rgb+.13*col,paint.a*inside);
-}
+uniform sampler2D panorama;
 uniform mat4 bikeSpace;
 uniform vec3 livery;
 uniform sampler2D mirror;
@@ -360,6 +387,72 @@ vec3 showroomFloor(vec3 col,vec2 p,vec2 uv,float roughness,float streak){
   return col;
 }`
 
+// Single five-sample race surface on desktop and mobile. Large-scale color
+// and cast shadows are baked in world space. Shallow-angle reflection and
+// specular response follow the current camera without a second scene pass.
+const raceSurface=/*glsl*/ `
+vec3 asphalt(vec2 p,vec3 ray,float dist) {
+  vec2 tex=p/(2.*size)+.5;
+  vec4 light=texture2D(road,tex,-.58);
+  vec2 lane=vec2(dot(p,vec2(.804,-.595)),dot(p,vec2(.595,.804)));
+  float grit=noiseT(p*.128);
+  float rough=noiseT(lane*vec2(.014,.075));
+  float cloud=noiseT(p*.0028);
+  float height=-ray.y/max(.01,dist);
+  float horizon=1.-smoothstep(.01,.73,height);
+  float puddle=smoothstep(.36,.69,cloud*.72+rough*.21+grit*.13);
+  float warp=(rough-.5)*.182+(grit-.5)*.088;
+  float a=angle(ray.xz);
+  vec3 sky=texture2D(panorama,vec2(.5+a*.15915494+warp*.021,max(.01,height*1.47+warp)),1.45).rgb;
+  vec3 rock=vec3(.095,.104,.149);
+  float wet=.65;
+  vec3 haze=vec3(.345,.292,.45);
+  if(stage>1.5){
+    rock=vec3(.159,.134,.137);
+    haze=vec3(.65,.295,.17);
+    wet=.39;
+  }else if(stage>.5){
+    rock=vec3(.234,.314,.42);
+    haze=vec3(.586,.776,.94);
+    wet=.52;
+  }
+  float inside=1.-step(size,max(abs(p.x),abs(p.y)));
+  // Chipped reflective lane lettering and tyre wear.
+  vec3 col=mix(rock,light.rgb,inside*light.a*(.86+.14*grit));
+  col*=.85+.225*grit+.11*rough;
+  col+=vec3(.106,.113,.121)*(grit-.5)+.067*(rough-.5);
+  col+=sky*wet*(.17+.65*horizon)*(.50+.52*puddle+.19*(rough-.5))*(1.-.54*light.a);
+  float spot=1.-smoothstep(.01,.157,abs(a-(stage>.5?.325:.028)+warp*.41));
+  col+=vec3(1.,.566,.279)*spot*(.025+.34*puddle)*(.54+grit)*horizon;
+  // Cast drainage seams are angle-filtered so fast pans do not shimmer.
+  vec2 tile=p/vec2(6.,8.)+.25;
+  vec2 edge=abs(fract(tile+.5)-.5);
+  vec2 fw=max(fwidth(tile),vec2(.0001));
+  vec2 groove=1.-smoothstep(vec2(.001),fw+.001,edge);
+  float cutoff=1.-smoothstep(11.,64.,dist);
+  col*=1.-max(groove.x,groove.y)*.44*cutoff;
+  col+=vec3(.078,.092,.118)*cutoff*max(0.,groove.x-.46);
+  // A narrow bead of retroreflective paint stays sharp in the foreground
+  // without allocating a higher-resolution road atlas for an entire city.
+  vec2 roadEdge=abs(abs(p)-7.5);
+  vec2 stripe=1.-smoothstep(vec2(.067),.081+fw*vec2(6.,8.),roadEdge);
+  vec3 paint=stage>1.5?vec3(1.,.846,.623):vec3(.62,.84,1.);
+  col+=paint*cutoff*inside*max(stripe.x,stripe.y)*(.21+.14*grit);
+  float gap=abs(size-max(abs(p.x),abs(p.y)));
+  float marks=step(.5,fract(dot(p,vec2(.24))));
+  col+=vec3(1.,.233,.087)*(max(0.,1.-gap*.195)*.4+marks*(1.-smoothstep(.07,.59,abs(gap-2.)))*.7);
+  return mix(col,haze,smoothstep(49.,215.,dist)*.48);
+}`
+
+const street=atm+/*glsl*/ `
+  uniform sampler2D road,panorama;
+  varying vec3 vPos;
+  `+raceSurface+/*glsl*/`
+  void main(){
+    vec3 ray=vPos-cameraPosition;
+    gl_FragColor=vec4(asphalt(vPos.xz,ray,length(ray.xz)),1.);
+  }`
+
 const groundFragment = atm + showroom + /*glsl*/ `
 #include <common>
 #include <packing>
@@ -376,7 +469,7 @@ void main(){
   vec3 ray = vPos-cameraPosition;
   float dist = length(ray.xz);
   float alt = (ray.y/max(.001,dist)-base)/scaleY;
-  if(menu>.5 && alt>0.)discard;
+  if(alt>0.)discard;
   float a=angle(ray.xz);
   vec2 p=vPos.xz;
   vec2 lane=vec2(dot(p,vec2(-ahead.y,ahead.x)),dot(p,ahead));
@@ -387,26 +480,24 @@ void main(){
   float offset=(brush*.026+brush2*.034+sand*.02+fleck*.012);
   float h=max(0.,-alt+offset);
   float phi=a+offset*.134;
-  vec4 skyline1=skyline(phi,h,1.2);
-  vec4 skyline2=skyline(phi,h*.46,1.7);
-  vec3 tint=skyLight(phi,h);
-  vec3 glow=mix(tint,skyline1.rgb,skyline1.a)*.61+skyline2.rgb*.39;
-  glow+=vec3(.93,.515,.35)*exp(-max(.0,abs(phi)-.051)*24.-abs(h-.135)*11.)*.36;
+  float alignment=mix(phi/scaleY,phi,smoothstep(.12,.57,abs(phi)));
+  vec2 uv=vec2(.5+alignment*.15915494,max(.003,h*1.87));
+  vec3 glow=texture2D(panorama,uv,1.28).rgb;
   float wetness=clamp(.53+.62*offset+.065*sand+.27*brush2+.15*brush,.25,.88);
-  vec3 col=vec3(.044,.041,.093)+glow*wetness*mix(.39,.81,menu);
+  vec3 col=palette(vec3(.044,.041,.093))+glow*wetness*.81;
   col+=vec3(.055,.067,.16)*exp(-abs(alt)*9.);
   col+=vec3(.25,.29,.48)*(fleck*.128+brush*.075+(.133+brush2)*.095);
   col+=vec3(.042,.024,.07)*noiseT((floor(p/2.)+.5)/256.);
   float facing=1.-smoothstep(14.,106.,dist);
-  vec2 fine=p/(menu>.5?1.9:3.75)+.5*menu;
+  vec2 fine=p/1.9+.5;
   float mesh=grid(fine*2.,.0018);
   float groove=grid(fine,.0025);
   float rim=grid(fine+.003,.0005);
-  float lit=grid(p/(menu>.5?7.6:15.)+.375*menu,.00068);
-  float litsoft=grid(p/(menu>.5?7.6:15.)+.375*menu,.006);
+  float lit=grid(p/7.6+.375,.00068);
+  float litsoft=grid(p/7.6+.375,.006);
   col *= 1.-(groove*.51+mesh*.15)*facing;
   col += vec3(.23,.21,.31)*max(0.,rim-groove)*facing;
-  col += (vec3(.365,.435,.77)*lit+vec3(.052,.083,.165)*litsoft)*mix(.32,.55,menu);
+  col += (vec3(.365,.435,.77)*lit+vec3(.052,.083,.165)*litsoft)*.55;
   vec2 local=abs(fract(fine+.5)-.5);
   vec2 dd=abs(local-.036);
   float stud = (1.-smoothstep(.006,.011,length(dd)))*facing;
@@ -415,31 +506,22 @@ void main(){
     DirectionalLightShadow shadow = directionalLightShadows[0];
     col *= mix(.42,1.,getShadow(directionalShadowMap[0],shadow.shadowMapSize,shadow.shadowIntensity,shadow.shadowBias,shadow.shadowRadius,vDirectionalShadowCoord[0]));
   #endif
-  col=palette(col);
-  if(menu>.5) {
-    // Illuminated bevel around the observation deck.
-    float edge=-alt;
-    float dashes = smoothstep(.18,.19,fract(a*23.5));
-    col *= 1.-.38*(1.-smoothstep(.006,.009,edge));
-    col += vec3(.69,.63,1.)*exp(-215.*abs(edge-.006))*.27;
-    col += vec3(.65,.75,1.)*exp(-1127.*abs(edge-.006))*dashes;
-    col=showroomFloor(col,p,vClip.xy/vClip.w*vec2(.5,-.5)+.5,offset,brush+brush2);
-  } else {
-    col=street(col,p);
-    float gap=size-max(abs(p.x),abs(p.y));
-    float marks=step(.47,fract(dot(p,vec2(.24,.24))));
-    col+=vec3(1.,.19,.08)*(exp(-.29*abs(gap))*.42+marks*exp(-5.*abs(gap-2.))*.57);
-    col=mix(col,vec3(.24,.177,.382),smoothstep(87.,342.,dist)*.86);
-  }
+  // Illuminated bevel around the observation deck.
+  float edge=-alt;
+  float dashes = smoothstep(.18,.19,fract(a*23.5));
+  col *= 1.-.38*(1.-smoothstep(.006,.009,edge));
+  col += vec3(.69,.63,1.)*exp(-215.*abs(edge-.006))*.27;
+  col += vec3(.65,.75,1.)*exp(-1127.*abs(edge-.006))*dashes;
+  col=showroomFloor(col,p,vClip.xy/vClip.w*vec2(.5,-.5)+.5,offset,brush+brush2);
   gl_FragColor=vec4(col,1.);
 }`
 
-// On touch devices bake the entire skyline once per stage. The sun, city,
+// Bake the entire skyline once per stage. The sun, city,
 // clouds and distant traffic are in one map. Reuse its filtered mip levels
 // for floor reflections, which avoids re-evaluating the sky for every pixel.
 function panorama(renderer,u){
   const small=renderer.capabilities.maxTextureSize<4096
-  const target=new T.WebGLRenderTarget(small?2048:3072,small?192:256,{
+  const target=new T.WebGLRenderTarget(small?1536:2560,small?160:224,{
     depthBuffer:false,wrapS:T.RepeatWrapping,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter
   })
   target.texture.wrapS=T.RepeatWrapping
@@ -448,7 +530,7 @@ function panorama(renderer,u){
     uniforms:u,depthTest:false,depthWrite:false,
     vertexShader:`varying vec3 vDir;
       void main(){vDir=vec3(position.xy,0.);gl_Position=vec4(position.xy,0.,1.);}`,
-    fragmentShader:'#define BAKE_SKY\\n'+skyFragment
+    fragmentShader:skyFragment
   }))
   quad.frustumCulled=false
   stage.add(quad)
@@ -474,7 +556,7 @@ const panoramaAngle = /*glsl*/ `
     float adjusted=mix(a/scale,a,smoothstep(.12,.57,abs(a)));
     return .5+adjusted*.15915494;
   }`
-const mobileSky = panoramaAngle+/*glsl*/ `
+const horizon = panoramaAngle+/*glsl*/ `
   varying vec3 vDir;
   uniform vec2 ahead;
   uniform float base,scaleY;
@@ -488,7 +570,6 @@ const mobileSky = panoramaAngle+/*glsl*/ `
 const mobileDeck=atm+panoramaAngle+showroom+/*glsl*/ `
   varying vec3 vPos;
   varying vec4 vClip;
-  uniform sampler2D panorama;
   float gridLine(vec2 d,vec2 footprint,float width) {
     vec2 line=1.-smoothstep(vec2(width),vec2(width)+footprint,d);
     return max(line.x,line.y);
@@ -497,7 +578,7 @@ const mobileDeck=atm+panoramaAngle+showroom+/*glsl*/ `
     vec3 ray=vPos-cameraPosition;
     float dist=length(ray.xz);
     float h=(base-ray.y/max(.001,dist))/scaleY;
-    if(menu>.5&&h<0.)discard;
+    if(h<0.)discard;
     vec2 p=vPos.xz;
     vec2 lane=vec2(dot(p,vec2(-ahead.y,ahead.x)),dot(p,ahead));
     float brush=noiseT(lane*vec2(.04,.75))-.5;
@@ -508,26 +589,18 @@ const mobileDeck=atm+panoramaAngle+showroom+/*glsl*/ `
     vec3 sheen=texture2D(panorama,uv,1.4).rgb;
     vec3 col=palette(vec3(.048,.046,.101)+vec3(.11,.12,.18)*(brush*.28+fleck*.39)
       +vec3(.045,.055,.10)*max(0.,1.-3.*h));
-    col+=sheen*(.46+brush*.22+fleck*.13)*mix(.42,.8,menu);
-    vec2 grid=p*(menu>.5?.13157894:.06666667)+.375*menu;
+    col+=sheen*(.46+brush*.22+fleck*.13)*.8;
+    vec2 grid=p*.13157894+.375;
     vec2 dd=abs(fract(grid+.5)-.5);
     vec2 fw=max(vec2(.00001),fwidth(grid));
     float line=gridLine(dd,fw,.00072);
     float groove=gridLine(abs(fract(grid*4.+.5)-.5),fw*4.,.0031);
     float facing=1.-smoothstep(9.,94.,dist);
     col*=1.-.54*groove*facing;
-    col+=palette(vec3(.30,.34,.62))*(line+.14*gridLine(dd,fw,.005))*mix(.4,.64,menu)*(1.-smoothstep(65.,170.,dist));
-    if(menu>.5){
-      float dashes=step(.18,fract(a*23.5));
-      col+=vec3(.68,.67,1.)*(.25*exp(-215.*abs(h-.006))+dashes*exp(-1127.*abs(h-.006)));
-      col=showroomFloor(col,p,vClip.xy/vClip.w*vec2(.5,-.5)+.5,warp,brush);
-    }else{
-      col=street(col,p);
-      float gap=abs(size-max(abs(p.x),abs(p.y)));
-      float marks=step(.47,fract(dot(p,vec2(.24))));
-      col+=vec3(1.,.19,.08)*(exp(-.29*gap)*.42+marks*exp(-5.*abs(gap-2.))*.57);
-      col=mix(col,vec3(.24,.177,.382),smoothstep(87.,342.,dist)*.86);
-    }
+    col+=palette(vec3(.30,.34,.62))*(line+.14*gridLine(dd,fw,.005))*.64*(1.-smoothstep(65.,170.,dist));
+    float dashes=step(.18,fract(a*23.5));
+    col+=vec3(.68,.67,1.)*(.25*exp(-215.*abs(h-.006))+dashes*exp(-1127.*abs(h-.006)));
+    col=showroomFloor(col,p,vClip.xy/vClip.w*vec2(.5,-.5)+.5,warp,brush);
     gl_FragColor=vec4(col,1.);
   }`
 
@@ -544,7 +617,7 @@ function makeBoundary(uniforms) {
         vec4 w=modelMatrix*vec4(position,1.);
         p=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;
       }`,
-    fragmentShader:`varying vec3 p;uniform float time;
+    fragmentShader:`varying vec3 p;
       void main(){
         float x=p.x+p.z;
         float slash=step(.46,fract(x*.35+p.y*.5));
@@ -571,21 +644,21 @@ export function makeWorld(scene,renderer) {
   scene.environment=studio
   scene.environmentIntensity=1.08
   const u={
-    city:{value:city},grain:{value:grain},time:{value:0},ahead:{value:new T.Vector2()},
-    stage:{value:0},size:{value:220},menu:{value:1},scaleY:{value:1},base:{value:0},
+    city:{value:city},grain:{value:grain},ahead:{value:new T.Vector2()},
+    stage:{value:0},size:{value:220},scaleY:{value:1},base:{value:0},
     mirror:{value:null},hasMirror:{value:0},road:{value:null},
     bikeSpace:{value:new T.Matrix4()},livery:{value:new T.Color()}
   }
-  const cache=mobile?panorama(renderer,u):null
-  const streets=district(scene,mobile,u.road)
-  u.panorama={value:cache?.texture||null}
+  const cache=panorama(renderer,u)
+  const streets=district(scene,mobile,u.road,grain)
+  u.panorama={value:cache.texture}
   const sky=new T.Mesh(new T.BoxGeometry(1150,1150,1150),new T.ShaderMaterial({
     uniforms:u,side:T.BackSide,depthWrite:false,vertexShader:`
       varying vec3 vDir;
       void main(){
         vDir=position;
         gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
-      }`,fragmentShader:mobile?mobileSky:skyFragment
+      }`,fragmentShader:horizon
   }))
   // Draw opaque silhouettes first so depth testing skips the expensive sky
   // shader for the whole deck and most of the play view on mobile GPUs.
@@ -607,6 +680,17 @@ export function makeWorld(scene,renderer) {
         #endif
       }`,fragmentShader:mobile?mobileDeck:groundFragment
   }))
+  // The street program has no discard, shadow map or light branches, so
+  // mobile tilers can reject fragments occluded by riders and buildings.
+  const deck=ground.material
+  const asphalt=new T.ShaderMaterial({uniforms:u,fragmentShader:street,
+    vertexShader:`varying vec3 vPos;
+      void main(){
+        vec4 p=modelMatrix*vec4(position,1.);
+        vPos=p.xyz;
+        gl_Position=projectionMatrix*viewMatrix*p;
+      }`
+  })
   ground.receiveShadow=true
   ground.frustumCulled=false
   ground.renderOrder=2
@@ -627,13 +711,13 @@ export function makeWorld(scene,renderer) {
   key.shadow.radius=2
   scene.add(sky,ground,boundary,key,key.target,fill,sunset,edge)
 
-  // A small, separate reflection pass draws the hero only. It never duplicates
-  // geometry buffers or material programs for the other players.
+  // The mirror draws the selected chassis only, using shared geometry.
   const mirrored=new T.Scene()
   const eye=new T.PerspectiveCamera()
   const flip=new T.Matrix4().makeScale(1,-1,1)
   const forward=new T.Vector3()
   const reflectionPairs=[]
+  let proxy
   mirrored.environment=studio
   mirrored.environmentIntensity=scene.environmentIntensity
   const sun2=sunset.clone(),edge2=edge.clone()
@@ -641,21 +725,29 @@ export function makeWorld(scene,renderer) {
   const key2=key.clone()
   key2.castShadow=false
   mirrored.add(key2)
-  let rt=null, hero=null, paint, lastColor=-1, lastStage=-1, cached=false, inMenu=false
+  let rt=null, hero=null, lastColor=-1, lastStage=-1, cached=false, inMenu=false
   const lastTransform=new T.Matrix4(),lastProjection=new T.Matrix4(),lastHero=new T.Matrix4()
   function reflect(group) {
     hero=group
     u.hasMirror.value=0
     for(const [,obj] of reflectionPairs)mirrored.remove(obj)
     reflectionPairs.length=0
-    if(group)group.traverse(obj=>{
+    if(mobile&&group){
+      // An out-of-focus mirror only needs the silhouette and selected paint.
+      // Reuse one race body instead of repeating every full-detail draw.
+      if(!proxy){
+        proxy=makeBike('#ffffff',false)
+        proxy.matrixAutoUpdate=false
+        mirrored.add(proxy)
+      }
+      proxy.userData.configure(group.userData.chassis,group.userData.kit)
+    }else if(group)group.traverse(obj=>{
       if(!obj.isMesh || obj.isInstancedMesh || obj.isSkinnedMesh) return
       const mesh=new T.Mesh(obj.geometry,obj.material)
       mesh.matrixAutoUpdate=false
       mirrored.add(mesh)
       reflectionPairs.push([obj,mesh])
     })
-    paint=reflectionPairs.find(([obj])=>obj.name?.endsWith(' neon'))?.[0].material?.color
     cached=false
   }
   function renderMirror(camera) {
@@ -669,17 +761,22 @@ export function makeWorld(scene,renderer) {
       u.bikeSpace.value.copy(lastHero).invert()
       key.shadow.needsUpdate=true
     }
-    const color=paint?.getHex()||0
+    const color=hero.userData.paintCss??'#c2ff36'
     if(!changed && color===lastColor && lastStage===u.stage.value &&
        lastTransform.equals(camera.matrixWorld) && lastProjection.equals(camera.projectionMatrix)){
       u.hasMirror.value=1
       return
     }
     cached=true
-    u.livery.value.setHex(color).convertLinearToSRGB()
+    u.livery.value.set(color).convertLinearToSRGB()
+    if(proxy){
+      proxy.matrix.copy(lastHero)
+      proxy.matrixWorldNeedsUpdate=true
+      if(lastColor!==color)proxy.userData.tint(color)
+    }
     lastTransform.copy(camera.matrixWorld);lastProjection.copy(camera.projectionMatrix)
     lastColor=color;lastStage=u.stage.value
-    const side=low?336:mobile?512:renderer.domElement.width<850?576:832
+    const side=low?256:mobile?400:renderer.domElement.width<850?576:832
     const w=Math.ceil(Math.min(side,side*camera.aspect)), h=Math.ceil(Math.min(side,side/camera.aspect))
     if(!rt){
       rt=new T.WebGLRenderTarget(w,h,{generateMipmaps:!mobile,minFilter:mobile?T.LinearFilter:T.LinearMipmapLinearFilter})
@@ -691,7 +788,7 @@ export function makeWorld(scene,renderer) {
     eye.projectionMatrix.copy(camera.projectionMatrix)
     eye.projectionMatrix.elements[9]*=-1
     eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert()
-    hero.updateWorldMatrix(false,true)
+    if(!mobile)hero.updateWorldMatrix(false,true)
     for(const [source,mesh] of reflectionPairs) {
       mesh.visible=source.visible
       mesh.matrix.copy(source.matrixWorld)
@@ -717,18 +814,17 @@ export function makeWorld(scene,renderer) {
     u.size.value=size
     u.base.value=menu?T.MathUtils.clamp(Math.tan(pitch+Math.atan((.044+proj[9])/proj[5])),-.24,-.03):0
     u.scaleY.value=menu?T.MathUtils.clamp(3.73/proj[5],.75,1.34):1.1
-    u.time.value=t
-    u.menu.value=menu?1:0
+    ground.material=menu?deck:asphalt
     streets.update(u.stage.value,size,menu,camera,hero,t)
-    cache?.update()
+    cache.update()
     sky.visible=menu||forward.y>-.99
     boundary.visible=!menu
     boundary.scale.set(size,1,size)
-    key.shadow.autoUpdate=!menu
+    key.shadow.autoUpdate=false
     if(menu!==inMenu){
       inMenu=menu
       cached=false
-      key.shadow.needsUpdate=true
+      key.shadow.needsUpdate=menu
     }
     if(menu){
       key.target.position.set(0,0,0)
@@ -745,8 +841,11 @@ export function makeWorld(scene,renderer) {
   function dispose(){
     scene.remove(sky,ground,boundary,key,key.target,fill,sunset,edge)
     if(scene.environment===studio)scene.environment=null
-    for(const mesh of [sky,ground,boundary]){mesh.material.dispose();mesh.geometry.dispose()}
-    streets.dispose();cache?.dispose();city.dispose();grain.dispose();studio.dispose();key.shadow.dispose();rt?.dispose()
+    // The proxy shares its geometry with remote riders.
+    if(proxy)proxy.traverse(obj=>obj.material?.dispose())
+    ground.geometry.dispose();deck.dispose();asphalt.dispose()
+    for(const mesh of [sky,boundary]){mesh.material.dispose();mesh.geometry.dispose()}
+    streets.dispose();cache.dispose();city.dispose();grain.dispose();studio.dispose();key.shadow.dispose();rt?.dispose()
   }
   function setStage(i){
     u.stage.value=i

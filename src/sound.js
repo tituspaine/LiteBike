@@ -1,10 +1,38 @@
 // Local synthesised motor, wind, turn and impact effects only.
+// Cook a short, dry impulse for each weapon once per audio context.
+// Fast bursts then need only one buffer source and gain per trigger.
+function discharge(c,kind,noise){
+  const pulse=kind==='pulse',lance=kind==='lance'
+  const duration=pulse?.25:lance?.49:.39
+  const buffer=c.createBuffer(1,Math.ceil(duration*c.sampleRate),c.sampleRate)
+  const out=buffer.getChannelData(0),dt=1/c.sampleRate
+  const fundamental=pulse?116:lance?101:84
+  const coil=pulse?1120:lance?2080:580
+  let cone=0,air=0,body=0,arc=0
+  const first=Math.round((lance?.087:.051)*c.sampleRate)
+  const second=Math.round(.13*c.sampleRate)
+  for(let i=0;i<out.length;i++){
+    const t=i*dt,q=t/duration
+    cone+=(noise[i]-cone)*.19
+    air+=(cone-air)*.049
+    body+=Math.PI*2*dt*(fundamental*(.66+1.61*Math.exp(-t*59)))
+    arc+=Math.PI*2*dt*(137+coil*Math.exp(-t*(pulse?24:lance?10:32)))
+    const snap=(noise[i]-cone)*Math.exp(-t*163)*.145
+    const low=Math.sin(body)*Math.exp(-q*7.8)*.295
+    const rasp=(cone-air)*(pulse?.39:lance?.56:.87)*Math.exp(-q*5.3)
+    const spark=Math.sin(arc+.44*Math.sin(arc*2.12))*Math.exp(-q*6.4)*(lance?.12:.079)
+    const reflections=(i>first?out[i-first]*.175:0)+(i>second?out[i-second]*.09:0)
+    out[i]=(snap+low+rasp+spark+reflections)*Math.min(1,t*1150,(1-q)*12)
+  }
+  return buffer
+}
+
 export class Motor{
   constructor(muted){this.muted=muted}
   start(){
     try{
       if(!this.c){
-        const c=this.c=new AudioContext(), bus=this.bus=c.createGain()
+        const c=this.c=new AudioContext({latencyHint:'interactive'}), bus=this.bus=c.createGain()
         bus.connect(c.destination);bus.gain.value=0
         this.drive=c.createGain();this.drive.gain.value=.065;this.drive.connect(bus)
         const low=c.createBiquadFilter();low.frequency.value=390;low.connect(this.drive)
@@ -14,6 +42,7 @@ export class Motor{
         const noise=this.noise=c.createBuffer(1,c.sampleRate*2,c.sampleRate)
         const d=noise.getChannelData(0)
         for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1
+        this.bursts={pulse:discharge(c,'pulse',d),lance:discharge(c,'lance',d),scatter:discharge(c,'scatter',d)}
         this.wind=c.createGain();this.wind.gain.value=.015;this.wind.connect(bus)
         const src=c.createBufferSource();src.buffer=noise;src.loop=true
         const f=c.createBiquadFilter();f.type='lowpass';f.frequency.value=2000;src.connect(f);f.connect(this.wind);src.start()
@@ -35,40 +64,35 @@ export class Motor{
   fx(kind,pan=0,volume=1){
     if(!this.c||this.muted)return
     const c=this.c,t=c.currentTime
-    if(['pulse','lance','scatter','block','burnout'].includes(kind)){
-      const [freq,end,d,gain,noise]={
-        pulse:[1120,110,.21,.105,.095],lance:[2250,91,.42,.095,.15],
-        scatter:[520,56,.34,.095,.31],block:[330,59,.27,.093,.08],burnout:[74,227,.65,.083,.20]
-      }[kind]
-      // Give a shot its azimuth in the listener's current view. Reuse
-      // the noise sample with varied offsets for repeated trigger pulls.
-      let out=this.bus
+    const burst=this.bursts?.[kind]
+    if(burst){
+      const src=c.createBufferSource(),gain=c.createGain()
+      src.buffer=burst
+      src.playbackRate.value=.966+Math.random()*.068
+      gain.gain.value=volume
+      src.connect(gain)
       if(pan&&c.createStereoPanner){
-        out=c.createStereoPanner()
-        out.pan.value=Math.max(-1,Math.min(1,pan))
-        out.connect(this.bus)
-      }
-      const impact=kind==='scatter'||kind==='lance'
-      const s=c.createOscillator(),src=c.createBufferSource(),crunch=c.createBiquadFilter()
-      s.type=kind==='burnout'?'sawtooth':'triangle'
-      s.frequency.setValueAtTime(freq*(.969+Math.random()*.062),t);s.frequency.exponentialRampToValueAtTime(end,t+d)
-      src.buffer=this.noise;crunch.type=kind==='burnout'?'bandpass':'lowpass'
-      crunch.frequency.setValueAtTime(impact?6700:2200,t);crunch.frequency.exponentialRampToValueAtTime(kind==='burnout'?3800:160,t+d)
-      const envelope=(src,g,decay)=>{
+        const side=c.createStereoPanner()
+        side.pan.value=Math.max(-1,Math.min(1,pan))
+        gain.connect(side);side.connect(this.bus)
+      }else gain.connect(this.bus)
+      src.start(t)
+      return
+    }
+    if(kind==='block'||kind==='burnout'){
+      const spin=kind==='burnout',d=spin?.65:.27
+      const osc=c.createOscillator(),src=c.createBufferSource(),crunch=c.createBiquadFilter()
+      osc.type=spin?'sawtooth':'triangle'
+      osc.frequency.setValueAtTime(spin?74:330,t);osc.frequency.exponentialRampToValueAtTime(spin?227:59,t+d)
+      src.buffer=this.noise;crunch.type=spin?'bandpass':'lowpass'
+      crunch.frequency.setValueAtTime(2200,t);crunch.frequency.exponentialRampToValueAtTime(spin?3800:160,t+d)
+      const envelope=(source,g)=>{
         const vol=c.createGain()
-        vol.gain.setValueAtTime(.0001,t);vol.gain.exponentialRampToValueAtTime(g*volume,t+.005);vol.gain.exponentialRampToValueAtTime(.0001,t+decay)
-        src.connect(vol);vol.connect(out)
+        vol.gain.setValueAtTime(.0001,t);vol.gain.exponentialRampToValueAtTime(g*volume,t+.005);vol.gain.exponentialRampToValueAtTime(.0001,t+d)
+        source.connect(vol);vol.connect(this.bus)
       }
-      src.connect(crunch);envelope(crunch,noise,d);envelope(s,gain,d)
-      if(kind!=='burnout'){
-        const kick=c.createOscillator()
-        kick.type='sine'
-        kick.frequency.setValueAtTime(impact?175:154,t)
-        kick.frequency.exponentialRampToValueAtTime(46,t+.14)
-        envelope(kick,impact?.23:.14,.17)
-        kick.start();kick.stop(t+.18)
-      }
-      s.start();src.start(t,Math.random());s.stop(t+d);src.stop(t+d)
+      src.connect(crunch);envelope(crunch,spin?.20:.1);envelope(osc,.09)
+      osc.start();src.start(t,Math.random());osc.stop(t+d);src.stop(t+d)
       return
     }
     if(kind==='podium'||kind==='round'||kind==='start'){

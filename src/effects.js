@@ -34,16 +34,107 @@ export function effects(scene,colors){
       }`
   })
   const walls=new T.InstancedMesh(box,wallShader,48)
-  const beam=new T.InstancedMesh(box,new T.MeshBasicMaterial({toneMapped:false,depthWrite:false,transparent:true,blending:T.AdditiveBlending}),144)
-  const rich=colors.map(x=>new T.Color(x)),lamps=colors.map(x=>new T.Color(x).convertLinearToSRGB())
-  for(const mesh of [walls,beam]){
-    mesh.visible=false;mesh.frustumCulled=false;mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);scene.add(mesh)
+  const lamps=colors.map(x=>new T.Color(x).convertLinearToSRGB())
+  const amber=new T.Color(1,.46,.11),ice=new T.Color(.67,.89,1)
+  walls.visible=false;walls.frustumCulled=false;walls.instanceMatrix.setUsage(T.DynamicDrawUsage);scene.add(walls)
+
+  // One buffer and one draw for the moving bolts, incandescent spall,
+  // muzzle bloom, brake glow and hot air immediately behind the turbine.
+  const max=384,packed=new Float32Array(max*12)
+  const stream=new T.InstancedInterleavedBuffer(packed,12).setUsage(T.DynamicDrawUsage)
+  const quads=new T.InstancedBufferGeometry()
+  quads.setIndex([0,1,2,0,2,3])
+  quads.setAttribute('position',new T.Float32BufferAttribute([0,-1,0,1,-1,0,1,1,0,0,1,0],3))
+  for(const [n,offset] of [['origin',0],['endPoint',4],['ink',8]])
+    quads.setAttribute(n,new T.InterleavedBufferAttribute(stream,4,offset))
+  const shader=new T.ShaderMaterial({
+    transparent:true,depthWrite:false,blending:T.AdditiveBlending,side:T.DoubleSide,
+    vertexShader:`
+      attribute vec4 origin,endPoint,ink;
+      varying vec2 coord;
+      varying vec4 light;
+      varying float style;
+      void main(){
+        style=endPoint.w;
+        vec4 start=viewMatrix*vec4(origin.xyz,1.);
+        vec4 finish=viewMatrix*vec4(endPoint.xyz,1.);
+        vec4 p=mix(start,finish,position.x);
+        float size=origin.w;
+        coord=vec2(position.x*2.-1.,position.y);
+        if(style==1.){
+          p.xy+=size*coord;
+        }else if(style==2.){
+          // A pool lies flat on the road and recedes in perspective.
+          p+=viewMatrix*vec4(size*coord.x,0.,size*coord.y,0.);
+        }else{
+          vec2 axis=(finish.xy*start.z-start.xy*finish.z);
+          vec2 normal=vec2(-axis.y,axis.x)*inversesqrt(max(.00001,dot(axis,axis)));
+          p.xy+=normal*position.y*max(size,-p.z*.0023);
+        }
+        light=ink;
+        gl_Position=projectionMatrix*p;
+      }`,
+    fragmentShader:`
+      varying vec2 coord;
+      varying vec4 light;
+      varying float style;
+      void main(){
+        float d=abs(coord.y);
+        float longFade=1.-coord.x*coord.x;
+        vec3 radiance;
+        if(style>.5){
+          float r=dot(coord,coord);
+          float fall=max(0.,1.-r);
+          float center=max(0.,1.-12.*r);
+          radiance=light.rgb*fall*fall*fall;
+          if(style<1.5)radiance+=vec3(1.,.95,.91)*center*center;
+        }else{
+          float core=max(0.,1.-d*6.);
+          float fringe=1.-d;
+          radiance=(light.rgb*fringe*fringe*fringe + vec3(1.,.97,.92)*core)*min(1.,max(0.,longFade)*5.);
+        }
+        gl_FragColor=vec4(radiance*light.w,1.);
+      }`
+  })
+  shader.forceSinglePass=true
+  const bolts=new T.Mesh(quads,shader)
+  bolts.frustumCulled=false;bolts.visible=false;bolts.renderOrder=4;scene.add(bolts)
+  let used=0,blocks=null
+  const transform=new T.Object3D()
+  function streak(x,y,z,X,Y,Z,size,c,brightness,style=0){
+    if(used>=packed.length)return
+    packed[used++]=x;packed[used++]=y;packed[used++]=z;packed[used++]=size
+    packed[used++]=X;packed[used++]=Y;packed[used++]=Z;packed[used++]=style
+    packed[used++]=c.r;packed[used++]=c.g;packed[used++]=c.b;packed[used++]=brightness
   }
-  beam.renderOrder=3
-  let latest=[],blocks=null
-  const transform=new T.Object3D(),color=new T.Color(),white=new T.Color('#ffffff')
-  return (f,t)=>{
-    if(!f){beam.visible=walls.visible=false;latest.length=0;blocks=null;return}
+  function spot(x,y,z,size,col,power,kind=1){
+    streak(x,y,z,x,y,z,size,col,power,kind)
+  }
+  const flashes=[],shots=[],wrecks=[]
+  const sparks=Array.from({length:160},()=>({until:0}))
+  let head=0
+  function burst(x,z,t,c,count,force){
+    for(let i=0;i<count;i++){
+      const a=sparks[head]
+      head=(head+1)%sparks.length
+      const phi=Math.random()*Math.PI*2,speed=(3+Math.random()*10)*force
+      a.x=x;a.z=z;a.start=t;a.duration=.125+Math.random()*.34*force
+      a.until=t+a.duration;a.color=i%3===0?c:amber
+      a.vx=Math.cos(phi)*speed;a.vz=Math.sin(phi)*speed;a.vy=(Math.random()*8-1)*force
+    }
+  }
+  function ignite(m,bearing,t){
+    if(!Number.isFinite(bearing))return
+    flashes.push({id:m.id,color:m.color,dir:bearing*Math.PI/2,weapon:m.weapon,t})
+    if(flashes.length>12)flashes.shift()
+  }
+  function paint(f,t,previewUntil,chase,reduced){
+    if(!f){
+      bolts.visible=walls.visible=false;shots.length=flashes.length=wrecks.length=0
+      blocks=null
+      for(const a of sparks)a.until=0
+      return
+    }
     wallShader.uniforms.clock.value=t
     if(blocks!==f.blocks){
       blocks=f.blocks
@@ -61,47 +152,106 @@ export function effects(scene,colors){
       walls.visible=i>0;walls.count=i;walls.instanceMatrix.needsUpdate=true
       if(i)walls.instanceColor.needsUpdate=true
     }
-    for(const e of f.events)if(e.type==='shot')latest.push({e,at:t})
-    let i=0
-    for(let a=latest.length-1;a>=0;a--){
-      const {e,at}=latest[a],age=(t-at)/(e.weapon===1?.3:.20)
-      if(age>=1){latest.splice(a,1);continue}
-      const k=1-age
-      for(const [x,z,x2,z2,hit] of e.rays){
-        const dx=x2-x,dz=z2-z,len=Math.hypot(dx,dz)
-        if(i>=140||len<.01)continue
-        transform.position.set((x+x2)/2,1.15,(z+z2)/2)
-        transform.rotation.y=Math.atan2(dx,dz)
-        const r=e.weapon===1?.17:e.weapon===2?.078:.12
-        for(const s of [3,1,.42]){
-          transform.scale.set(r*s*k,r*s*k,len)
-          transform.updateMatrix()
-          color.copy(s===.42?white:rich[e.color]).multiplyScalar((s===3?.25:1.75)*k)
-          beam.setMatrixAt(i,transform.matrix);beam.setColorAt(i++,color)
-        }
-        // The beam is hitscan. A bright moving core and the ignition
-        // flare read separately even when the Pulse trigger is held.
-        if(i<=141){
-          const advance=Math.min(1,.18+age*3.6)
-          transform.position.set(x+dx*advance,1.15,z+dz*advance)
-          transform.scale.set(.24*k,.24*k,Math.min(3,len*.16))
-          transform.updateMatrix()
-          beam.setMatrixAt(i,transform.matrix)
-          beam.setColorAt(i++,white)
-          if(age<.44){
-            const r=(.44-age)*.41
-            beam.setMatrixAt(i,transform.matrix.makeScale(r,r,r).setPosition(x,1.15,z))
-            beam.setColorAt(i++,rich[e.color])
-          }
-        }
-        if(hit&&i<144){
-          const d=.38*k
-          beam.setMatrixAt(i,transform.matrix.makeScale(d,d,d).setPosition(x2,1.14,z2))
-          beam.setColorAt(i++,white)
+    const me=f.me
+    used=0
+    for(const e of f.events){
+      if(e.type==='shot'){
+        shots.push({e,t})
+        const [x,z,X,Z]=e.rays[0]
+        if(e.id!==me.id||t>previewUntil)ignite(e,Math.atan2(X-x,z-Z)*2/Math.PI,t)
+        if(!reduced)for(const [, ,tx,tz,hit] of e.rays)
+          if((tx-me.x)**2+(tz-me.z)**2<90**2)burst(tx,tz,t,lamps[e.color],hit?12:4,hit?.88:.38)
+      }else if(e.type==='crash'&&(e.x-me.x)**2+(e.z-me.z)**2<115**2){
+        wrecks.push({e,t})
+        if(!reduced)burst(e.x,e.z,t,lamps[e.color],e.id===me.id?49:34,1.25)
+      }
+    }
+    for(let i=flashes.length-1;i>=0;i--){
+      const q=flashes[i],age=(t-q.t)/.103
+      if(age>1){flashes.splice(i,1);continue}
+      const rider=q.id===me.id?me:f.players.find(p=>p.id===q.id)
+      if(!rider||rider.dead)continue
+      const dx=Math.sin(q.dir),dz=-Math.cos(q.dir),c=lamps[q.color]
+      const x=(rider===me?chase.x:rider.x)+dx*1.74,z=(rider===me?chase.z:rider.z)+dz*1.74
+      const power=1-Math.max(0,age)
+      const radius=q.weapon===2?.84:.57
+      spot(x,1.25,z,radius*power+.18,c,power)
+      spot(x,.055,z,2.43,c,power*.68,2)
+      streak(x,1.25,z,x+dx*1.92,1.18,z+dz*1.92,radius*.36,c,power*1.5)
+    }
+    for(let i=shots.length-1;i>=0;i--){
+      const {e,t:start}=shots[i],lance=e.weapon===1,spread=e.weapon===2
+      const age=(t-start)/(lance?.245:spread?.125:.156)
+      if(age>=1){shots.splice(i,1);continue}
+      const c=lamps[e.color],k=1-age
+      for(const [x,z,X,Z,hit] of e.rays){
+        const dx=X-x,dz=Z-z,len=Math.hypot(dx,dz)
+        if(len<.05)continue
+        const muzzle=Math.min(.7,1.65/len)
+        const lead=lance?1:Math.min(1,.24+age*2.75)
+        const tail=lance?muzzle:Math.min(1,Math.max(muzzle,lead-(spread?.28:.19)+Math.max(0,age-.5)*.39))
+        const r=lance?.33:spread?.124:.19
+        const tx=x+dx*lead,tz=z+dz*lead
+        streak(x+dx*muzzle,1.16,z+dz*muzzle,tx,1.15,tz,r*k,c,k*(lance?1.38:.42))
+        if(tail<lead&&!lance)streak(x+dx*tail,1.17,z+dz*tail,tx,1.15,tz,r*1.16,c,k*1.68)
+        if(lead<1)spot(tx,1.15,tz,r*2.1,c,1.34)
+        if(hit||lead===1)spot(X,1.15,Z,(hit?.95:.47)*k,c,k)
+        if(lance||!spread)streak(x+dx*muzzle,.06,z+dz*muzzle,tx,.06,tz,.41,c,k*.15)
+      }
+    }
+    for(let i=wrecks.length-1;i>=0;i--){
+      const {e,t:start}=wrecks[i],age=(t-start)/.62
+      if(age>=1){wrecks.splice(i,1);continue}
+      const energy=(1-age)**2,c=lamps[e.color]
+      spot(e.x,.05,e.z,6+4*age,c,energy*1.3,2)
+      spot(e.x,1.3+age,e.z,1.56+age*3,c,energy*.68)
+      if(!reduced){
+        spot(e.x,1.24+age*.6,e.z,1.36+age*1.24,amber,energy*1.22)
+        streak(e.x-5,1.14,e.z,e.x+5,1.14,e.z,.15,c,energy)
+      }
+    }
+    for(const p of f.players){
+      if(p.dead||p.out)continue
+      const own=p===me,a=own?chase.bodyYaw:-p.dir*Math.PI/2
+      const power=own?chase.throttle:p.boost>0?1:0
+      const sx=Math.sin(a),sz=Math.cos(a),c=lamps[p.color]
+      const rearX=(own?chase.x:p.x)+sx*1.88,rearZ=(own?chase.z:p.z)+sz*1.88
+      spot(rearX,.063,rearZ,1.7+power*.86,c,.33+power*.56,2)
+      if(!own&&power<.04)continue
+      // Rotate the actual exhaust sockets with the chassis. The twin-jet
+      // kit sits lower and wider, especially noticeable mid-corner.
+      const twin=p.kit===3,apex=p.model===4
+      const span=twin?.64:apex?.484:own?.359:.323
+      const high=twin?.99:apex?1.364:own?1.332:1.31
+      const depth=twin?1.875:apex?1.848:own?1.625:1.566
+      const bank=own?chase.bank:reduced?0:-.4*(p.steering||0)
+      const sin=Math.sin(bank),cos=Math.cos(bank)
+      for(let sign=-1;sign<=1;sign+=2){
+        const side=span*sign*cos-high*sin
+        const x=rearX+sx*(depth-1.88)+sz*side,z=rearZ+sz*(depth-1.88)-sx*side
+        const y=high*cos+span*sign*sin+(own?chase.fork+.035*Math.abs(bank):0)
+        spot(x,y,z,.18+power*.26,c,.48+power)
+        if(power>.06){
+          const l=(1.96+.23*Math.sin(t*42+sign))*power
+          streak(x,y,z,x+sx*l,y-.17,z+sz*l,.21,c,1.24)
+          streak(x,y,z,x+sx*l*.66,y-.12,z+sz*l*.66,.095,ice,1.34)
         }
       }
     }
-    beam.visible=i>0;beam.count=i
-    if(i){beam.instanceMatrix.needsUpdate=beam.instanceColor.needsUpdate=true}
+    if(!reduced)for(const a of sparks){
+      if(a.until<=t)continue
+      const dt=t-a.start
+      const x=a.x+dt*a.vx,y=1.07+dt*(a.vy-dt*13),z=a.z+dt*a.vz
+      if(y<.03)continue
+      streak(x,y,z,x-.025*a.vx,y-.025*(a.vy-dt*26),z-.025*a.vz,.054,a.color,(1-dt/a.duration)*1.85)
+    }
+    bolts.visible=used>0
+    quads.instanceCount=used/12
+    if(used){
+      stream.clearUpdateRanges()
+      stream.addUpdateRange(0,used);stream.needsUpdate=true
+    }
   }
+  paint.ignite=ignite
+  return paint
 }

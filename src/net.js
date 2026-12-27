@@ -20,6 +20,7 @@ export class View {
     this.pending = []
     this.events = []
     this.lines = []
+    this.cachedLines=this.cachedSegments=0
     this.pool = []
     this.trails = []
     this.blocks=[]
@@ -55,7 +56,7 @@ export class View {
       this.zero=this.lastFrame=t
       this.clock=d.tick
       this.lead=0
-      this.lines.length=0
+      this.lines.length=this.cachedLines=this.cachedSegments=0
       this.humans=0
     } else {
       // Favor low-delay arrivals. A burst queued behind one delayed packet
@@ -70,7 +71,7 @@ export class View {
     this.tick = d.tick
     this.size = d.size
     if (d.roundEnd !== this.end || this.round!==d.round) {
-      this.lines.length = 0
+      this.lines.length=this.cachedLines=this.cachedSegments=0
       this.pending.length = 0
     }
     this.blocks=d.blocks || []
@@ -153,7 +154,10 @@ export class View {
       this.leaderboard = this.players.slice()
     }
     if (d.clears?.includes(this.id)&&!this.rows.get(this.id)?.dead) this.events.push({type:'clear',id:this.id})
-    if (d.clears?.length) this.lines=this.lines.filter(l=>!d.clears.includes(l[0]))
+    if (d.clears?.length) {
+      this.lines=this.lines.filter(l=>!d.clears.includes(l[0]))
+      this.cachedLines=this.cachedSegments=0
+    }
     for (const line of d.lines) this.lines.push(line)
     for (const e of d.events) if (e.type!=='duel' || e.id===this.id) this.events.push(e)
     if (this.events.length>96) this.events.splice(0,this.events.length-96)
@@ -176,8 +180,15 @@ export class View {
     this.lastFrame=Math.max(t,this.lastFrame)
     const me = this.rows.get(this.id) || null
     for (const b of this.blocks) b.life=clamp((b.end-clock)/(BLOCK_TIME*this.hz))
-    this.trails.length=0
-    for (const l of this.lines) this.segment(l[0],l[1],l[2],l[3],l[4],l[5],l[6],l[7],clock)
+    // Committed trail segments are immutable until a clear or round reset.
+    // Reuse the prefix, then append fresh predictions for the moving tails.
+    this.trails.length=this.cachedSegments
+    for(let i=this.cachedLines;i<this.lines.length;i++){
+      const l=this.lines[i]
+      this.segment(l[0],l[1],l[2],l[3],l[4],l[5],l[6],l[7],clock)
+    }
+    this.cachedLines=this.lines.length
+    this.cachedSegments=this.trails.length
     // Pending controls retire only on receipt of their sequence number,
     // death, round reset or reconnect. A delayed ACK must not undo a turn.
     for (const p of this.players) {
@@ -259,6 +270,7 @@ export class View {
                 if (l.id!==p.id) continue
                 if (l.x2===x0 && l.z2===z0 && (sx ? l.z===z0 : l.x===x0)) {
                   l.x2+=sx;l.z2+=sz
+                  if(i<this.cachedSegments)this.cachedLines=this.cachedSegments=0
                   linked=true
                 }
                 break
@@ -457,7 +469,7 @@ export class Game {
       if (t-this.lastTurn < MODES[this.mode].turnMs) return false
       this.lastTurn=t
     }
-    this.seq=(this.seq+1)%999999
+    this.seq=this.seq%999999+1
     if (this.local) {
       if (!this.local.command(this.localP,lane?[a,value]:a,this.seq)) return false
     } else if (this.status==='live' && this.ws?.readyState===1) {

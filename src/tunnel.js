@@ -1,321 +1,384 @@
-// Split-screen pit cameras share one WebGL context, lighting rig and rider.
-// All movement is clocked against the server's opening sequence.
+// One continuous set for the full squad. The server clock drives the edit,
+// so a late viewer can join on the same pose without replaying earlier shots.
 import * as T from 'three'
 import {makeBike} from './bike.js'
 import {performer} from './performer.js'
-const mix=T.MathUtils.lerp,fade=(a,b,t)=>T.MathUtils.smoothstep(t,a,b)
+const {lerp,clamp}=T.MathUtils
+const PI=Math.PI
+const fade=(a,b,x)=>T.MathUtils.smoothstep(x,a,b)
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
-function plume(){
-  const c=document.createElement('canvas');c.width=c.height=128
-  const g=c.getContext('2d'),r=g.createRadialGradient(64,64,0,64,64,63)
-  r.addColorStop(0,'#fff');r.addColorStop(.36,'#ffffffa0');r.addColorStop(1,'#fff0')
-  g.fillStyle=r;g.fillRect(0,0,128,128)
-  return new T.CanvasTexture(c)
+export const featured=t=>!reduced&&t>=1.42&&t<3.36
+const lane=3.43
+
+// A long, floodlit industrial tunnel with service recesses and overhead
+// trusses. All profiles share a unit cube and one material. The fourth
+// component of each instance is a surface identifier, independent of color.
+function hangar(scene,u){
+  const transforms=[],attr=[],m=new T.Matrix4(),size=new T.Vector3()
+  const box=(x,y,z,w,h,d,t,spin=0)=>{
+    transforms.push(m.makeRotationZ(spin).scale(size.set(w,h,d)).setPosition(x,y,z).clone())
+    attr.push(t)
+  }
+  box(0,3.6,28,25,8,.31,1)
+  box(0,6.7,8,24,.4,48,0)
+  for(let i=-5;i<=8;i++){
+    const z=i*3.36
+    box(0,6.24,z,23,.36,.38,1)
+    box(0,6.01,z,20,.048,.187,2)
+    for(let j=-4;j<=4;j++){
+      const x=j*2.12
+      box(x,6.34,z+1.72,.29,.28,3.16,0)
+      box(x+.123,6.21,z+1.72,.033,.08,3.16,1)
+      if(j%2===0){
+        box(x,6.11,z+1.67,.092,.047,2.462,3)
+        box(x+.21,6.11,z+1.67,.048,.047,2.462,3)
+      }
+    }
+    for(let s=-1;s<=1;s+=2){
+      const side=s*10.21
+      box(s*10.71,3,z,.4,7,3.42,0)
+      box(side,2.46,z,.55,5.12,.47,1)
+      box(s*9.935,2.69,z,.054,4.14,.088,2)
+      box(s*9.183,5.318,z,.39,2.714,.463,1,s*PI/4)
+      box(s*9.01,5.142,z-.13,.087,2.53,.19,3,s*PI/4)
+      box(s*10.446,2.873,z+1.68,.21,4.74,2.96,4)
+      box(s*10.198,.681,z+1.681,.4,1.37,3.14,5)
+      box(s*9.993,1.207,z+1.68,.058,.075,2.68,2)
+      box(s*10.328,4.49,z+1.68,.065,.068,2.94,3)
+      box(s*9.952,.331,z+1.68,.065,.094,2.76,3)
+      box(s*10.039,3.076,z+1.68,.555,.174,3.19,1)
+      for(let j=0;j<5;j++)box(s*9.959,.6+j*.094,z+1.68,.041,.036,2.23,0)
+    }
+  }
+  // Thin columns begin beyond the riders, leaving the camera rail clear.
+  for(let l=-3;l<3;l++){
+    const x=(l+.5)*lane
+    for(let i=0;i<5;i++){
+      const z=6.69+i*4.52
+      box(x,2.96,z,.281,6.18,.505,1)
+      box(x,2.46,z-.26,.086,3.964,.053,2)
+      box(x,.379,z,.394,.738,.654,5)
+      box(x,3.809,z-.34,.209,.042,.042,3)
+      for(let k=-1;k<=1;k+=2){
+        box(x+k*.61,5.392,z,.244,1.931,.441,0,-k*PI/4)
+        box(x+k*.71,5.273,z-.21,.062,1.584,.098,3,-k*PI/4)
+      }
+    }
+  }
+  for(let j=0;j<21;j++)box(0,.403+j*.287,27.82,20,.08,.072,j%4===0?3:2)
+  const geo=new T.BoxGeometry()
+  geo.setAttribute('kind',new T.InstancedBufferAttribute(new Float32Array(attr),1))
+  const steel=new T.ShaderMaterial({
+    uniforms:u,
+    vertexShader:`
+      attribute float kind;
+      varying vec3 p;
+      varying float k,light;
+      void main(){
+        vec4 at=instanceMatrix*vec4(position,1.);
+        vec3 n=normalize(mat3(instanceMatrix)*normal);
+        light=.38+max(0.,dot(n,vec3(.37,.64,-.58)));
+        p=at.xyz;
+        k=kind;
+        gl_Position=projectionMatrix*viewMatrix*at;
+      }`,
+    fragmentShader:`
+      uniform vec3 wash;
+      uniform float clock;
+      varying vec3 p;
+      varying float k,light;
+      void main(){
+        vec3 v=cameraPosition-p;
+        float f=length(v);
+        float bleed=.9+.08*cos(p.z*1.87-clock*1.44);
+        float edge=smoothstep(5.2,6.,p.y);
+        float louvers=.59+.38*smoothstep(.03,.43,fract(p.y*4.72));
+        float caution=step(.51,fract((p.y+p.z)*2.3+p.x));
+        vec3 color=vec3(.043,.052,.082)+wash*.061;
+        if(k<.5)color*=.48;
+        else if(k<1.5)color*=light+.19*edge;
+        else if(k<2.5)color=wash*bleed*.82+vec3(.061);
+        else if(k<3.5)color=vec3(.596,.642,.748)*bleed;
+        else if(k<4.5)color*=louvers*light;
+        else color=mix(color*.4,vec3(.62,.44,.219),caution*step(1.04,p.y));
+        float mist=smoothstep(3.,34.,f)*.92;
+        gl_FragColor=vec4(mix(color,vec3(.087,.106,.163)+.204*wash,mist),1.);
+      }`
+  })
+  const shell=new T.InstancedMesh(geo,steel,attr.length)
+  transforms.forEach((transform,i)=>shell.setMatrixAt(i,transform))
+  scene.add(shell)
 }
-// Analytic reflections from the paired work lights and floor strips. One
-// pass for every viewport, no extra render target or screen-space blur.
-function runway(){
-  const material=new T.ShaderMaterial({
-    uniforms:{color:{value:new T.Color()},axle:{value:0}},
+
+// The deck combines scattered lamp reflections, recessed guides, rubber marks
+// and wet aggregate in a single opaque pass. No mirror or post-process buffer.
+function runway(scene,u){
+  const deck=new T.Mesh(new T.PlaneGeometry(28,55),new T.ShaderMaterial({
+    uniforms:u,
     vertexShader:`
       varying vec3 P;
       void main(){
-        vec4 p=modelMatrix*vec4(position,1.);
-        P=p.xyz;
-        gl_Position=projectionMatrix*viewMatrix*p;
+        vec4 pos=modelMatrix*vec4(position,1.);
+        P=pos.xyz;
+        gl_Position=projectionMatrix*viewMatrix*pos;
       }`,
     fragmentShader:`
-      uniform vec3 color;
-      uniform float axle;
+      uniform vec3 wash;
       varying vec3 P;
-      float noise(vec2 p){
-        vec3 q=fract(vec3(p.xyx)*vec3(.1031,.11369,.13787));
-        q+=dot(q,q.yzx+19.19);
+      float grain(vec2 p){
+        vec3 q=fract(vec3(p.xyx)*vec3(.1027,.1199,.1342));
+        q+=dot(q,q.yzx+29.71);
         return fract((q.x+q.y)*q.z);
       }
-      float strip(float d,float width){return width*width/(width*width+d*d);}
+      float streak(float x,float r){return r*r/(r*r+x*x);}
       void main(){
+        vec3 view=cameraPosition-P;
+        float distance2=dot(view,view);
         vec2 p=P.xz;
-        vec3 v=normalize(cameraPosition-P);
-        float grain=noise(floor(p*440.));
-        float wet=noise(floor(p*vec2(29.,195.)));
-        float u=abs(p.x);
-        float z=p.y-axle;
-        float streak=strip(u-1.68,.09)+strip(u-2.38,.18);
-        vec2 ray=p-(v.xz/max(.13,v.y))*.87;
-        float lamp=strip(mod(ray.y+1.3,2.6)-1.3,.26)*strip(abs(ray.x)-2.3,.88);
-        float edge=strip(abs(ray.x)-3.2,.47);
-        float head=strip(z+2.38,.63)*strip(u,.59);
-        float tail=strip(z-1.8,.7)*strip(u,.58);
-        float floorlight=.19*streak+.22*edge+.18*lamp+.14*tail;
-        vec3 base=vec3(.011,.014,.031)*(.49+.56*grain+.48*wet);
-        base+=color*floorlight*(.61+.33*wet+.25*grain);
-        base+=vec3(.3,.61,.92)*(head*.21+lamp*.115);
-        base+=vec3(.087,.006,.01)*tail;
-        base*=.54+.46*smoothstep(.16,.81,u+.55*max(0.,abs(z)-1.5));
-        base=mix(base,vec3(.014,.019,.035),smoothstep(12.,26.,length(cameraPosition-P)));
-        gl_FragColor=vec4(base,1.);
-        #include <colorspace_fragment>
+        float speck=grain(floor(p*167.));
+        float marks=grain(floor(p*vec2(3.4,88.)));
+        float seam=abs(mod(p.y+1.06,2.12)-1.06);
+        float x=abs(mod(p.x+1.715,3.43)-1.715);
+        float border=streak(x-1.65,.068);
+        float mat=streak(x,.33);
+        vec2 ray=p-(view.xz/max(.19,view.y))*.72+marks*.047;
+        float spot=streak(mod(ray.y+1.68,3.36)-1.68,.184);
+        float key=streak(mod(ray.x+2.12,4.24)-2.12,.52);
+        float bars=streak(mod(ray.x,3.43)-1.715,.257);
+        float wet=.71+.14*speck+.11*marks-.116*mat;
+        vec3 base=vec3(.079,.092,.135);
+        base+=wash*(.12+.46*border+.28*bars+.13*spot);
+        base+=vec3(.75,.85,1.)*(spot*key*.34+.17*key);
+        base*=wet*(1.-.54*streak(seam,.014));
+        float guide=streak(x-1.468,.012)*step(.25,mod(p.y,2.12));
+        float stripe=streak(x-1.304,.061)*step(.8,fract(p.y*2.44))*.58;
+        base+=wash*guide*.71+(stripe+.6*streak(x-1.53,.007))*vec3(.49,.54,.59);
+        gl_FragColor=vec4(mix(base,vec3(.071,.094,.141)+wash*.19,smoothstep(140.,600.,distance2)),1.);
+      }`
+  }))
+  deck.rotation.x=-PI/2;deck.position.set(0,-.008,7)
+  scene.add(deck)
+}
+
+// One batched soft billboard pass for mist, headlamps, accent flares and
+// exhaust. Ground contacts use the same palette with multiplicative shading.
+function pools(scene,camera,shadows){
+  const geo=new T.PlaneGeometry(1,1)
+  const mat=new T.ShaderMaterial({
+    transparent:true,depthWrite:false,side:T.DoubleSide,
+    forceSinglePass:true,
+    blending:shadows?T.NormalBlending:T.AdditiveBlending,
+    vertexShader:`
+      varying vec2 point;
+      varying vec3 color;
+      void main(){
+        point=uv*2.-1.;
+        color=instanceColor;
+        gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.);
+      }`,
+    fragmentShader:`
+      varying vec2 point;
+      varying vec3 color;
+      void main(){
+        float d=max(0.,1.-dot(point,point));
+        float power=d*d*d;
+        gl_FragColor=${shadows?'vec4(.004,.004,.013,power*color.r)':'vec4(color*power,1.)'};
       }`
   })
-  const deck=new T.Mesh(new T.PlaneGeometry(21,35),material)
-  deck.rotation.x=-Math.PI/2;deck.position.set(0,-.004,4)
-  return deck
+  const obj=new T.InstancedMesh(geo,mat,156)
+  obj.renderOrder=shadows?1:3;obj.frustumCulled=false
+  obj.instanceMatrix.setUsage(T.DynamicDrawUsage)
+  scene.add(obj)
+  const flat=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),-PI*.5)
+  const transform=new T.Matrix4(),p=new T.Vector3(),s=new T.Vector3(),col=new T.Color()
+  let index=0
+  function add(x,y,z,w,h,tone,opacity,onDeck=false){
+    transform.compose(p.set(x,y,z),shadows||onDeck?flat:camera.quaternion,s.set(w,h,1))
+    obj.setMatrixAt(index,transform)
+    col.copy(tone).multiplyScalar(opacity)
+    obj.setColorAt(index++,col)
+  }
+  function finish(){
+    obj.count=index
+    if(index){
+      obj.instanceMatrix.needsUpdate=true
+      obj.instanceColor.needsUpdate=true
+    }
+    index=0
+  }
+  return {add,finish}
+}
+
+const cyan=new T.Color(.167,.624,1),amber=new T.Color(1,.249,.166)
+const white=new T.Color(1,1,1),ice=new T.Color(.65,.82,1)
+
+function seat(scene){
+  const bike=makeBike('#fff',false)
+  bike.userData.mounted(false)
+  const actor=performer(),pod=new T.Group()
+  const shot=new T.Mesh(new T.BoxGeometry(.041,.041,9.8),new T.MeshBasicMaterial({toneMapped:false}))
+  pod.add(bike,actor.group,shot);scene.add(pod)
+  return {actor,pod,bike,shot,paint:new T.Color(),color:null,kit:-1,model:-1}
+}
+function configure(o,p,color){
+  if(o.model!==p.model||o.kit!==p.kit){
+    o.bike.userData.configure(p.model,p.kit)
+    o.model=p.model;o.kit=p.kit
+  }
+  if(o.color!==color){
+    o.paint.set(color);o.bike.userData.tint(color)
+    o.shot.material.color.copy(o.paint);o.color=color
+  }
+}
+
+function pointCamera(camera,t,count,focus,aspect,side){
+  const px=focus.pod.position.x,pz=focus.pod.position.z
+  const head=focus.actor.helmet.position,hip=focus.actor.root
+  const release=fade(3.92,4.52,t)
+  const width=(count-1)*lane
+  let span,depth,roll=0,shift=.112
+  if(t<1.42&&!reduced){
+    // Reverse dolly. Keep every helmet visible as the squad emerges.
+    const a=t/1.42,turn=side*(.089-.182*a)
+    depth=lerp(6.27,5.49,a)+width*.988
+    const cx=side*(count===1?.462:.138)
+    camera.position.set(cx+depth*turn,.792-.434*a,-depth)
+    camera.lookAt(cx,1.02+.086*a,1.86-a)
+    span=Math.max(3.96-.39*a,(width+3.17)*1.14/aspect)
+    roll=.017*side*(1.-a)
+  }else if(t<2.236&&!reduced){
+    // Tight follow from the slider to the mirrored visor.
+    const a=clamp((t-1.42)/.816,0,1)
+    const x=px+head.x,z=pz+head.z
+    depth=1.53-.168*a
+    const dollyX=side*(.786-1.05*a)
+    camera.position.set(x+dollyX,1.30+.415*a,z-depth)
+    const rise=fade(1.49,2.18,t)
+    camera.lookAt(x-side*.096,head.y-.462+.295*rise,z-.098)
+    span=Math.max(1.612-.57*rise,1.23/aspect)
+    depth=Math.hypot(depth,dollyX)
+    roll=side*(.051-.093*a)
+    shift=.018
+  }else if(t<3.36&&!reduced){
+    // Ride a short crane arc around the mounting side of the lead bike.
+    const a=clamp((t-2.236)/1.124,0,1)
+    const angle=side*(.422+.63*a)
+    depth=4.81-.24*a
+    const cx=px+hip.x*.39
+    camera.position.set(cx+Math.sin(angle)*depth,2.11-.94*a,pz-Math.cos(angle)*depth)
+    camera.lookAt(cx,1.06-.192*a+.209*Math.sin(PI*a),pz-.151)
+    span=Math.max(3.39-.16*a,4.87/aspect)
+    roll=side*(.018-.06*a)
+    shift=.08
+  }else{
+    const a=reduced?.34:clamp((t-3.36)/1.14,0,1)
+    const turn=side*(count===1?.72-.32*a:.165-.31*a)
+    depth=7.31+width*.31
+    camera.position.set(Math.sin(turn)*depth,.554+.216*a,-Math.cos(turn)*depth-2.48*release)
+    camera.lookAt(0,.872+.091*a,-2.48*release)
+    span=Math.max(3.65-.16*a,(width+(count===1?4.46:3.25))*1.125/aspect)
+  }
+  camera.aspect=aspect
+  camera.fov=2*Math.atan(span/(2*depth))*180/PI
+  if(roll)camera.rotateZ(roll)
+  camera.updateProjectionMatrix()
+  camera.projectionMatrix.elements[9]=shift
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
+  camera.updateMatrixWorld()
 }
 
 export function arenaIntro(renderer,environment){
-  const scene=new T.Scene(),camera=new T.PerspectiveCamera(36,1,.1,55)
-  if(environment){
-    scene.environment=environment
-    scene.environmentIntensity=1.31
-  }
-  scene.background=new T.Color('#10132a')
-  scene.fog=new T.Fog('#161a38',10.3,25.5)
-  const key=new T.DirectionalLight(0xe5f4ff,2.7),rim=new T.DirectionalLight(0x91dcff,3.6)
-  key.position.set(-4,6,-3);rim.position.set(0,2,4)
-  const kick=new T.DirectionalLight(0xffad91,2.21)
-  kick.position.set(-5,2,2);scene.add(kick)
-  const flare=new T.PointLight(0xffffff,2,3.4,2)
-  scene.add(flare)
-  scene.add(key,rim,new T.HemisphereLight(0xbdccff,0x724567,.94))
-  const box=new T.BoxGeometry(), rig=new T.Group(),steel=[],lit=[],bars=[],work=[],louvers=[]
-  scene.add(rig)
-  const m4=new T.Matrix4()
-  const slab=(list,x,y,z,w,h,d)=>list.push(m4.makeScale(w,h,d).setPosition(x,y,z).clone())
-  const deck=runway()
-  scene.add(deck)
-  for(const s of [-1,1]){
-    // End the door frame behind the parked bike so the flank camera
-    // has a clear view, and carry the lane markers through to the exit.
-    slab(steel,s*3.64,1.9,11.18,.27,4.9,18)
-    for(let k=-3;k<=6;k++){
-      const z=k*2.6
-      slab(lit,s*2.38,.004,z,.083,.012,2.42)
-      for(let i=0;i<3;i++)slab(bars,s*(2.68+.16*i),.01,z,.08,.01,.63)
-      if(s===1)slab(bars,0,.002,z,6,.008,.029)
-      if(k<=0)continue
-      slab(steel,s*3.4,1.9,z,.27,4.15,.5)
-      slab(steel,s*3.39,.475,z+1.26,.21,.95,1.87)
-      slab(louvers,s*3.281,.48,z+1.26,.018,.56,1.76)
-      slab(work,s*3.287,.881,z+1.26,.035,.032,1.31)
-      slab(work,s*3.20,2.21,z,.045,.53,.16)
-      slab(steel,s*2.8,3.49,z,.29,1.53,.53)
-      steel.at(-1).premultiply(new T.Matrix4().makeRotationZ(s*Math.PI/4)).setPosition(s*2.8,3.49,z)
-      slab(work,s*2.743,3.335,z,.045,1.19,.18)
-      work.at(-1).premultiply(new T.Matrix4().makeRotationZ(s*Math.PI/4)).setPosition(s*2.743,3.335,z)
-      for(let i=0;i<5;i++){
-        slab(bars,s*3.267,.264+.105*i,z+1.25,.017,.026,1.44)
-        slab(louvers,s*3.471,1.34+i*.391,z+1.28,.072,.32,1.94)
+  const scene=new T.Scene(),camera=new T.PerspectiveCamera(35,1,.055,62)
+  const u={wash:{value:new T.Color()},clock:{value:0}}
+  scene.environment=environment||null
+  scene.background=new T.Color('#121c2a')
+  runway(scene,u);hangar(scene,u)
+  const shadows=pools(scene,camera,true),aura=pools(scene,camera,false)
+  const team=[],vp=new T.Vector4()
+  const addSeat=()=>{team.push(seat(scene))}
+  let prepared=false
+  function pose(rows,t,other,colors){
+    const count=rows.length
+    const sign=other?-1:1,mid=(count-1)*.5
+    if(!count)return
+    while(team.length<count)addSeat()
+    for(let i=count;i<team.length;i++)team[i].pod.visible=false
+    const hero=Math.floor(mid)
+    const hue=u.wash.value
+    hue.copy(other?amber:cyan)
+    u.clock.value=t
+    for(let j=0;j<count;j++){
+      const seat=team[j],p=rows[j],bike=seat.bike
+      const col=colors[p.color]
+      configure(seat,p,col)
+      seat.pod.visible=true
+      // Offset the individual footfalls, glances, glove checks and launches.
+      const style=((p.id||j+1)*.61803399%1)*2-1
+      const stagger=j===hero?0:(j-hero)*.092+style*.085
+      const a=seat.time=reduced?3.55:Math.max(0,t-stagger*(1.-.57*fade(2.39,3.87,t)))
+      const jump=Math.max(0,a-4.037)
+      const launch=15.82*jump*jump
+      seat.pod.position.set((mid-j)*lane,0,Math.abs(mid-j)*.542-launch)
+      seat.actor.pose(a,col,j===mid?sign:j<mid?-1:1,style)
+      bike.userData.canopy?.(fade(3.257,3.426,a))
+      bike.scale.y=1-.025*Math.sin(PI*fade(3.107,3.353,a))
+      bike.userData.pitSpin?.(launch+Math.max(0,a-3.358)*6.43,a)
+    }
+    const view=renderer.getViewport(vp)
+    pointCamera(camera,t,count,team[hero],view.z/view.w,count===2?-1:sign)
+    for(let k=-3;k<3;k++){
+      const x=(k+.5)*lane
+      aura.add(x,2.36,6.26,2.36,9.87,hue,.192)
+      aura.add(x,2.36,6.28,.39,7.56,hue,.238)
+      aura.add(x,3.706,6.17,6.91,.155,ice,.352)
+      aura.add(x,1.83,10.82,3.38,9.37,hue,.13)
+      aura.add(x,4.48,6.21,7.55,2.89,ice,.092)
+    }
+    for(let j=0;j<count;j++){
+      const {actor,pod,paint,time:a,shot}=team[j]
+      const x=pod.position.x,z=pod.position.z
+      const rev=fade(3.255,3.572,a),burst=Math.sin(PI*fade(3.643,3.807,a))
+      shadows.add(x,.026,z,3.22,7.29,white,.94)
+      shadows.add(x,.03,z-1.371,1.56,2.74,white,.986)
+      shadows.add(x,.029,z+1.409,1.68,2.91,white,.98)
+      for(let k=0;k<2;k++){
+        const foot=actor.boots[k].position
+        if(foot.y<.49)shadows.add(x+foot.x,.027,z+foot.z,.831,1.19,white,clamp(1.165-2.914*foot.y,0,1))
       }
-      slab(lit,s*3.235,1.9,z,.044,3.76,.12)
-      slab(bars,s*3.235,1.6,z+.7,.041,.15,.86)
-      if(s===1){
-        slab(steel,0,4.06,z,7,.26,.53)
-        slab(lit,0,3.91,z,6.65,.042,.12)
+      aura.add(x,.014,z-2.47,1.567,5.702,ice,.268,true)
+      aura.add(x,.008,z+1.764,3.214,5.367,paint,.23+.19*rev,true)
+      aura.add(x,.993,z+2.78,3.64,3.98,paint,.29)
+      const head=z-1.712
+      aura.add(x,1.198,head,1.66,.675,ice,.32+.17*rev)
+      aura.add(x,1.182,head,3.02,.048,ice,.526)
+      if(a>1.59&&a<2.2){
+        const hand=actor.slider.position
+        aura.add(x+hand.x,hand.y,z+hand.z-.14,.514,.514,paint,.64*Math.sin(PI*fade(1.59,2.2,a)))
       }
-    }
-  }
-  for(const sign of [-1,1]){
-    slab(lit,sign*1.68,.002,3,.025,.007,26)
-    slab(work,sign*1.809,.003,3,.015,.009,26)
-    for(let i=-10;i<15;i++){
-      slab(louvers,sign*1.994,.001,i,.237,.009,.96)
-      for(let j=0;j<3;j++)slab(bars,sign*1.994,.008,i+.15*j,.135,.006,.042)
-      slab(louvers,sign*.745,.001,i,.002,.008,.943)
-      if(i%3===0)slab(work,sign*1.48,.003,i,.238,.009,.039)
-    }
-  }
-  // A backlit vent at the service entrance and a rolling shutter opposite
-  // the camera. Mirror that wall when the next team enters from the other side.
-  slab(steel,0,1.95,18.33,7.3,4.1,.23)
-  for(let i=0;i<13;i++)slab(i%3===0?work:lit,0,.23+i*.269,18.17,5.58,.038,.062)
-  const flank=new T.Group(),doors=[],panels=[],running=[],fluoro=[]
-  scene.add(flank)
-  for(let j=0;j<7;j++){
-    const z=1-j*2.6
-    slab(doors,-3.76,2.74,z,.38,5.61,2.61)
-    slab(panels,-3.47,2.75,z,.32,5.61,.37)
-    slab(doors,-3.321,2.781,z,.048,4.77,.197)
-    slab(running,-3.255,2.93,z,.041,1.79,.046)
-    slab(fluoro,-3.253,1.832,z,.037,.127,.048)
-    slab(fluoro,-3.512,.091,z-1.31,.047,.026,2.19)
-    slab(running,-3.512,2.506,z-1.31,.047,.064,2.19)
-    for(let i=0;i<9;i++)slab(panels,-3.555,.28+i*.231,z-1.31,.056,.17,2.181)
-    for(let i=0;i<4;i++)slab(fluoro,-3.506,2.236,z-.47-i*.132,.052,.056,.062)
-  }
-  const chrome=new T.MeshStandardMaterial({color:0x242738,metalness:.74,roughness:.28})
-  const lamps=new T.MeshBasicMaterial({toneMapped:false})
-  for(const [data,mat] of [[steel,chrome],[lit,lamps],[bars,new T.MeshStandardMaterial({color:0x8184a5,metalness:.74,roughness:.29})],
-    [louvers,new T.MeshStandardMaterial({color:0x10111f,metalness:.6,roughness:.37})],
-    [work,new T.MeshBasicMaterial({color:0xf4f7ff,toneMapped:false})]]){
-    const mesh=new T.InstancedMesh(box,mat,data.length)
-    data.forEach((m,i)=>mesh.setMatrixAt(i,m))
-    scene.add(mesh)
-  }
-  for(const [data,mat] of [[doors,chrome],[panels,new T.MeshStandardMaterial({color:0x151830,metalness:.48,roughness:.38})],
-    [running,lamps],[fluoro,new T.MeshBasicMaterial({color:0xbacfff,toneMapped:false})]]){
-    const mesh=new T.InstancedMesh(box,mat,data.length)
-    data.forEach((m,i)=>mesh.setMatrixAt(i,m))
-    flank.add(mesh)
-  }
-  const hero=makeBike('#fff',true,false),small=makeBike('#fff',false),rider=performer()
-  small.userData.mounted(false)
-  rig.add(hero,small,rider.group)
-  const cloud=plume(),spriteMat=new T.SpriteMaterial({map:cloud,transparent:true,opacity:.45,depthWrite:false,blending:T.AdditiveBlending})
-  const smoke=Array.from({length:6},()=>new T.Sprite(spriteMat))
-  const backLight=new T.Sprite(spriteMat.clone())
-  const sparks=new T.Mesh(box,new T.MeshBasicMaterial({color:'#fff',toneMapped:false}))
-  const black=new T.Mesh(new T.PlaneGeometry(2.6,5.5),new T.MeshBasicMaterial({map:cloud,transparent:true,color:0,depthWrite:false}))
-  black.rotation.x=-Math.PI/2;black.position.y=.026
-  rig.add(black,backLight,sparks,...smoke)
-  const footprints=rider.boots.map(()=>{
-    const pad=new T.Mesh(new T.PlaneGeometry(.92,1.1),black.material.clone())
-    pad.rotation.x=-Math.PI/2
-    rig.add(pad)
-    return pad
-  })
-  const halo=new T.Sprite(spriteMat.clone())
-  const pool=new T.Mesh(new T.PlaneGeometry(5.8,6.5),new T.MeshBasicMaterial({
-    map:cloud,transparent:true,blending:T.AdditiveBlending,depthWrite:false,opacity:.4,toneMapped:false
-  }))
-  pool.rotation.x=-Math.PI/2;pool.position.set(0,.017,1.81)
-  const shaft=new T.Mesh(new T.PlaneGeometry(5.34,5.34),pool.material.clone())
-  shaft.position.set(0,1.7,6.58)
-  shaft.rotation.y=Math.PI
-  const shafts=new T.InstancedMesh(new T.PlaneGeometry(1,1),pool.material.clone(),24)
-  const streaks=new T.InstancedMesh(new T.PlaneGeometry(1,1),pool.material.clone(),24)
-  let b=0
-  for(const s of [-1,1])for(let i=1;i<=6;i++)for(const y of [.75,2.38]){
-    const p=[s*3.16,y,i*2.6-.19]
-    const mat=m4.makeRotationY(Math.PI+s*.38).scale(new T.Vector3(1.41,2.81,1)).setPosition(...p)
-    shafts.setMatrixAt(b,mat)
-    streaks.setMatrixAt(b++,m4.makeRotationY(Math.PI+s*.39).scale(new T.Vector3(2.36,.081,1)).setPosition(...p))
-  }
-  shafts.material.opacity=.41;streaks.material.opacity=.63
-  scene.add(shafts,streaks)
-  rig.add(halo,pool);scene.add(shaft)
-  const v4=new T.Vector4(),point=new T.Vector3()
-  // Fit the projected silhouettes into the band between the nameplate
-  // and equipment caption. The film offset also handles narrow FFA lanes.
-  function compose(aspect,a,side,shift,rev){
-    const ride=fade(3.056,3.27,a)
-    const px=rider.root.x,pz=rider.root.z
-    // A short insert follows the illuminated zipper up to the visor.
-    if(!reduced&&a>=1.553&&a<2.245){
-      const focus=fade(1.553,2.245,a)
-      const z=2.98-.43*focus
-      camera.position.set(side*(1.82-1.213*focus),1.24+.33*focus,-z)
-      camera.lookAt(side*.87,1.633+.094*focus,.283)
-      camera.aspect=aspect
-      camera.fov=2*Math.atan(Math.max(1.05-.113*focus,.539/aspect)/(z+.269))*180/Math.PI
-      camera.updateProjectionMatrix()
-      camera.projectionMatrix.elements[9]=.137
-      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
-      return
-    }
-    const sweep=Math.min(1.21,Math.max(.205,aspect*1.33-.13))
-    const angle=side*(.065+sweep*(.26*fade(.06,1.628,a)+.67*fade(2.03,3.16,a)-.28*fade(3.1,4.24,a)))
-    const depth=10.4-1.39*shift-1.36*rev
-    camera.position.set(Math.sin(angle)*depth, .677+.54*shift+1.09*Math.sin(Math.PI*fade(2.1,3.78,a)),rig.position.z-Math.cos(angle)*depth)
-    camera.lookAt(0,.95,rig.position.z)
-    camera.updateMatrixWorld()
-    let x0=1,x1=-1,y0=1,y1=-1
-    function include(x,y,z){
-      point.set(x,y,z+rig.position.z).applyMatrix4(camera.matrixWorldInverse)
-      const u=-point.x/point.z,v=-point.y/point.z
-      x0=Math.min(x0,u);x1=Math.max(x1,u)
-      y0=Math.min(y0,v);y1=Math.max(y1,v)
-    }
-    for(const d of [-1,1]){
-      // Wheel profile, fenders and cowling.
-      for(const z of [-1.38,1.38]){
-        include(d*.24,-.015,z)
-        include(d*.264,.61,z*1.52)
-        include(d*.39,1.34,z)
+      shot.visible=burst>.003
+      if(shot.visible){
+        shot.scale.set(.21+.8*burst,.21+.8*burst,1)
+        shot.position.set(.237,1.169,-6.77)
+        aura.add(x+.237,1.169,head-.161,2.29,1.79,paint,burst)
       }
-      include(d*.64,1.38,-1.92)
-      include(d*.72,1.38,1.96)
-      include(d*.87,.91,-.81)
-      include(px+d*.558,1.49,pz)
-      include(px+d*.27,2.267-.336*ride,pz-.775*ride)
-    }
-    include(side*mix(1.17,.41,fade(2.13,2.54,a)),.12,pz)
-    const height=Math.max((x1-x0)/(.905*aspect),(y1-y0)/.513)
-    camera.aspect=aspect
-    camera.fov=2*Math.atan(height*.5)*180/Math.PI
-    camera.updateProjectionMatrix()
-    // Three's perspective division subtracts the projection offsets.
-    camera.projectionMatrix.elements[8]=(x0+x1)/(height*aspect)
-    camera.projectionMatrix.elements[9]=(y0+y1)/height+.12
-    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
-  }
-  return (rows,t,other,colors)=>{
-    const vp=renderer.getViewport(v4),w=vp.z,h=vp.w
-    if(!rows.length)return
-    const width=w/rows.length,side=other?-1:1
-    const bike=rows.length>3?small:hero
-    hero.visible=bike===hero;small.visible=!hero.visible
-    key.position.x=side*4;flank.scale.x=side;kick.position.x=-side*5
-    renderer.setScissorTest(true)
-    try{
-      rows.forEach((p,i)=>{
-        const x=i*width
-        renderer.setScissor(x,0,width+1,h);renderer.setViewport(x,0,width+1,h)
-        const a=reduced?3.59:Math.max(0,t-i*.049),mount=a>=3.275
-        const tone=colors[p.color]
-        lamps.color.set(tone)
-        rim.color.set(tone)
-        bike.userData.configure(p.model===3&&!mount?0:p.model,p.kit)
-        bike.userData.tint(tone)
-        if(p.model===3&&mount)bike.userData.canopy?.(fade(3.275,3.43,a))
-        const rev=fade(3.32,3.55,a),launch=fade(4.08,4.52,a)
-        const shift=fade(.6,3.53,a)
-        rig.position.z=-launch*3.8
-        deck.material.uniforms.color.value.set(tone)
-        deck.material.uniforms.axle.value=rig.position.z
-        shafts.material.color.set(tone);streaks.material.color.set(tone)
-        rider.pose(a,tone,side)
-        const pop=Math.sin(Math.PI*fade(3.095,3.373,a))
-        bike.scale.y=1-.023*pop
-        bike.userData.pitSpin?.(launch*3.8+Math.max(0,a-3.45)*4.62,a)
-        for(let j=0;j<2;j++){
-          const p=rider.boots[j].position
-          footprints[j].position.set(p.x,.026,p.z-.02)
-          footprints[j].material.opacity=Math.max(0,1.19-2.57*p.y)
+      if(rev>.01){
+        for(let k=0;k<8;k++){
+          const s=(a*1.02+k*.618)%1
+          const r=.88+2.83*s
+          aura.add(x+Math.sin(k*3.4)*(.41+s),.142+s*1.13,z+1.586+s*1.66,
+            r,.72*r,k%3===1?paint:ice,.278*rev*(1.-s))
         }
-        const pull=a>1.65&&a<2.25?Math.sin(Math.PI*fade(1.65,2.25,a)):0
-        halo.position.copy(rider.slider.position);halo.position.z-=.112
-        halo.scale.setScalar(.52*pull);halo.visible=pull>.005
-        halo.material.color.set(tone);halo.material.opacity=.71*pull
-        pool.material.color.set(tone);shaft.material.color.set(tone)
-        pool.material.opacity=.06+.09*rev
-        shaft.material.opacity=.53-.32*shift
-        flare.color.set(tone)
-        flare.position.set(halo.position.x,halo.position.y,halo.position.z-.26)
-        flare.intensity=pull*.26
-        const burst=mount&&a>3.66&&a<3.86
-        if(!pull){
-          flare.position.set(0,.5,1.66+rig.position.z)
-          flare.intensity=1.15+rev*5.3+(burst?5:0)
-        }
-        kick.intensity=1.73+(burst?2.6:0)
-        sparks.visible=burst
-        if(burst){sparks.scale.set(.046,.046,10);sparks.position.set(.2,1.21,-6.8);sparks.material.color.set(tone)}
-        backLight.position.set(.2,1.21,-1.82)
-        backLight.scale.setScalar(burst?2:.67);backLight.material.opacity=burst?.94:.52
-        backLight.material.color.set(burst?tone:'#c8f5ff')
-        spriteMat.opacity=rev*.36
-        smoke.forEach((q,j)=>{
-          const k=(a*1.26+j/9)%1
-          q.position.set(Math.sin(26*j)*(.28+k),.2+k*.8,1.75+k*1.25)
-          q.scale.setScalar(.54+k*1.31)
-          q.visible=rev>0
-        })
-        compose(width/h,a,side,shift,rev)
-        renderer.render(scene,camera)
-      })
-    }finally{
-      renderer.setScissorTest(false);renderer.setViewport(vp)
+      }
+    }
+    shadows.finish();aura.finish()
+    renderer.render(scene,camera)
+  }
+  pose.prepare=target=>{
+    if(team.length<target){addSeat();return}
+    if(!prepared){
+      prepared=true
+      renderer.compileAsync?.(scene,camera).catch(()=>{})
     }
   }
+  return pose
 }

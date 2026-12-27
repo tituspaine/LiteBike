@@ -1,7 +1,8 @@
-import {MAPS,VOTE_SECONDS,INTRO_SECONDS,COUNTDOWN_SECONDS} from './prematch.js'
+import {MAPS,obstaclesFor,VOTE_SECONDS,INTRO_SECONDS,COUNTDOWN_SECONDS} from './prematch.js'
+import {SOLO_TARGET,TEAM_TARGET} from './sim.js'
 import {COLORS} from './render.js'
 import {gun,choice} from './combat.js'
-import {arenaIntro} from './tunnel.js'
+import {arenaIntro,featured} from './tunnel.js'
 
 const $=id=>document.getElementById(id)
 const el=(tag,cls,txt)=>{
@@ -53,7 +54,7 @@ export function loadout(profile,account,apply,ranked){
 }
 
 // A miniature overhead projection of the exact collision layout.
-function plan(map){
+function plan(map,size=110){
   const canvas=el('canvas','holo')
   canvas.width=640;canvas.height=320
   const c=canvas.getContext('2d'),col=themes[map.id]
@@ -78,7 +79,8 @@ function plan(map){
     c.beginPath();c.moveTo(i*32,-255);c.lineTo(i*32,300);c.moveTo(-600,i*32);c.lineTo(600,i*32);c.stroke()
   }
   c.strokeStyle=col;c.lineWidth=3;c.strokeRect(-164,-164,328,328)
-  for(const [x,z,w,h] of map.obstacles){
+  c.scale(164/size,164/size)
+  for(const [x,z,w,h] of obstaclesFor(map.id,size)){
     c.fillStyle=col+'85'
     for(let i=0;i<11;i++)c.fillRect(x-w/2-i*.4,z-h/2-i,w,h)
     c.fillStyle='#f5fcff';c.fillRect(x-w/2-4,z-h/2-11,w,h)
@@ -87,11 +89,39 @@ function plan(map){
   return canvas
 }
 export function pregameUI({teamNames,bikes,motor}){
-  let stage='',tunnel,prev=-1,revved=false,render,phase=''
+  let tunnel,prev=-1,revved=false,render,phase='',warmed=false,curtain=-1,lastFrame=0,voteState=-1
+  const riders=[]
+  // Keep the lead pilot on the center dolly mark. Rebuild the graphic only
+  // when a seat changes, including mid-intro replacement by another rider.
+  function roster(f,opponents,changed){
+    let n=0
+    const m=f.me
+    for(const p of f.players){
+      if((m.team?p.team!==m.team:p.id!==m.id)!==opponents)continue
+      n++
+      let j=0
+      while(j<riders.length&&riders[j].id!==p.id)j++
+      const old=riders[j]
+      if(!old||old.name!==p.name||old.model!==p.model||old.color!==p.color||
+        old.weapon!==p.weapon||old.bot!==p.bot||old.lastKos!==p.lastKos||old.lastWins!==p.lastWins)changed=true
+      else riders[j]=p
+    }
+    if(!changed&&n===riders.length)return false
+    riders.length=0
+    for(const p of f.players)if((m.team?p.team!==m.team:p.id!==m.id)===opponents)riders.push(p)
+    riders.sort((a,b)=>a.id-b.id)
+    if(n){
+      let lead=0
+      for(let i=1;i<n;i++)if(opponents?(riders[i].lastKos||0)>(riders[lead].lastKos||0):riders[i].id===m.id)lead=i
+      const hero=Math.floor((n-1)/2),other=riders[hero]
+      riders[hero]=riders[lead];riders[lead]=other
+    }
+    return true
+  }
   const hud=$('hud'),box=$('introShow'),list=$('lineup')
   function close(){
     if(!phase)return
-    phase=stage=''
+    phase='';warmed=false;curtain=-1;riders.length=0
     list.replaceChildren();box.hidden=true
     hud.classList.remove('intro','counting')
     document.body.classList.remove('opening')
@@ -99,13 +129,13 @@ export function pregameUI({teamNames,bikes,motor}){
   }
   function show(f,game,display){
     const g=f.pregame,m=f.me,vote=g.phase==='vote',opponents=g.phase==='opponents',counting=g.phase==='countdown'
-    const riders=vote||counting?[]:f.players.filter(p=>(m.team?p.team!==m.team:p.id!==m.id)===opponents).sort((a,b)=>a.id-b.id)
-    const key=g.phase+f.map+'-'+riders.map(p=>p.id).join()+'-'+g.choices.join()
+    const changed=phase!==g.phase
+    const redraw=vote||counting?changed:roster(f,opponents,changed)
     const left=Math.max(1,Math.ceil(g.remaining)),duration=vote?VOTE_SECONDS:counting?COUNTDOWN_SECONDS:INTRO_SECONDS
     const t=duration-g.remaining
-    if(phase!==g.phase){
+    if(changed){
       phase=g.phase
-      prev=-1;revved=false
+      prev=-1;revved=false;lastFrame=0;voteState=-1
       hud.classList.remove('down')
       hud.classList.add('intro')
       hud.classList.toggle('counting',counting)
@@ -116,32 +146,37 @@ export function pregameUI({teamNames,bikes,motor}){
       box.classList.toggle('flat',!display.renderer)
       if(!counting)motor.fx('round')
     }
-    if(stage!==key){
-      stage=key;list.replaceChildren()
+    if(redraw){
+      list.replaceChildren();list.className=''
       if(vote){
+        warmed=false
         $('introKicker').textContent='ARENA VOTE'
         $('introTitle').textContent='PICK THE MAP'
         for(const id of g.choices){
           const map=MAPS[id],b=el('button','ballot')
           b.style.setProperty('--ink',themes[id])
           b.dataset.map=id
-          b.append(plan(map),el('span','votes'),el('strong','',map.name),el('small','',layouts[id]))
+          b.append(plan(map,f.size),el('span','votes'),el('strong','',map.name),el('small','',layouts[id]))
           b.onclick=()=>{if(game.vote(id))motor.fx('tick')}
           list.append(b)
         }
       }else if(!counting){
         const side=m.team?(opponents?3-m.team:m.team):0
         const sum=riders.reduce((n,p)=>n+(p.lastKos||0),0)
-        const team=teamNames[side]
+        const team=teamNames[side],history=sum>0||riders.some(p=>p.lastWins>0)
         $('introKicker').textContent=MAPS[f.map].name.toUpperCase()+'   /   '+(opponents?'OPPONENTS':m.team?'YOUR TEAM':'YOUR RIDER')
         $('introTitle').textContent=side?team.toUpperCase():opponents?'CHALLENGERS':m.name.toUpperCase()
-        $('introNote').textContent=sum?'LAST MATCH   /   '+sum+' KO   ·   '+riders.length+(riders.length===1?' RIDER':' RIDERS'):(m.team?'TEAM  /  ':'')+riders.length+(riders.length===1?' RIDER':' RIDERS')+'    ·    '+riders.filter(p=>p.bot).length+' AI'
+        const bots=riders.filter(p=>p.bot).length
+        $('introNote').textContent=history?'LAST MATCH   /   '+sum+' KO':riders.length+(riders.length===1?' RIDER':' RIDERS')+(bots?'    ·    '+bots+' AI':'')
         list.style.setProperty('--seats',riders.length)
+        const hero=riders[Math.floor((riders.length-1)/2)]
+        if(riders.length>3)list.className='crowded'
         for(const p of riders){
-          const card=el('div','starter')
+          const card=el('div',p===hero?'starter lead':'starter')
           card.style.setProperty('--ink',COLORS[p.color])
           const label=el('div','badge')
-          label.append(el('strong','',(p.id===m.id?'YOU · ':'')+p.name),el('small','',(p.lastKos||0)+' KO   /   '+(p.lastWins||0)+' WINS · LAST MATCH'))
+          label.append(el('strong','',(p.id===m.id?'YOU · ':'')+p.name))
+          if(history)label.append(el('small','',(p.lastKos||0)+' KO   /   '+(p.lastWins||0)+(p.lastWins===1?' WIN':' WINS')))
           if(!display.renderer){
             const picture=el('canvas','still')
             display.portrait(picture,p);card.append(picture)
@@ -151,31 +186,42 @@ export function pregameUI({teamNames,bikes,motor}){
         }
       }else{
         $('introTitle').textContent=''
-        $('introNote').textContent=MAPS[f.map].name.toUpperCase()+'   /   '+(m.team?'FIRST TO 8 TEAM KOs':'FIRST TO 5 KOs')
+        $('introNote').textContent=MAPS[f.map].name.toUpperCase()+'   /   FIRST TO '+(m.team?TEAM_TARGET+' TEAM KOs':SOLO_TARGET+' KOs')
         $('introKicker').textContent='READY'
       }
     }
     if(vote){
-      const chosen=g.votes[m.id]
-      for(const b of list.children){
-        const id=+b.dataset.map,count=g.counts[id]
-        const v=(chosen===id?'✓  ':'')+count+(count===1?' VOTE':' VOTES')
-        if(b.querySelector('.votes').textContent!==v)b.querySelector('.votes').textContent=v
-        if(b.getAttribute('aria-pressed')!==String(chosen===id))b.setAttribute('aria-pressed',chosen===id)
+      if(display.renderer&&t>.23){
+        if(render!==display.renderer){render=display.renderer;tunnel=arenaIntro(render,display.scene?.environment)}
+        else tunnel.prepare(m.team?3:5)
+        if(!warmed&&t>1.25){warmed=true;display.prep?.(f,performance.now()*.001)}
       }
-      const n=Object.keys(g.votes).length+' / '+f.players.length+' VOTED   ·   '+(chosen==null?'TAP TO VOTE':'VOTE RECORDED')
-      if($('introNote').textContent!==n)$('introNote').textContent=n
+      const chosen=g.votes[m.id]
+      const tally=g.counts[g.choices[0]]+8*g.counts[g.choices[1]]+64*(chosen??3)+f.players.length*256
+      if(tally!==voteState){
+        voteState=tally
+        for(const b of list.children){
+          const id=+b.dataset.map,count=g.counts[id]
+          b.querySelector('.votes').textContent=(chosen===id?'✓  ':'')+count+(count===1?' VOTE':' VOTES')
+          b.setAttribute('aria-pressed',chosen===id)
+        }
+        $('introNote').textContent=Object.keys(g.votes).length+' / '+f.players.length+' VOTED   ·   '+(chosen==null?'TAP TO VOTE':'VOTE RECORDED')
+      }
     }else if(!counting){
       if(display.renderer){
+        if(!warmed){warmed=true;display.prep?.(f,performance.now()*.001)}
         if(render!==display.renderer){render=display.renderer;tunnel=arenaIntro(render,display.scene?.environment)}
+        list.classList.toggle('featured',featured(t))
         tunnel(riders,t,opponents,COLORS)
       }
       const fade=Math.min(1,(duration-t)*5,.08+t*6)
-      box.style.setProperty('--curtain',1-Math.max(0,fade))
+      if(curtain!==fade){curtain=fade;box.style.setProperty('--curtain',1-Math.max(0,fade))}
       if(t>=3.36&&!revved){motor.fx('burnout');revved=true}
       if(t>=3.72&&revved===true){motor.fx('lance');revved=2}
     }else{
-      display.draw(f,.033,performance.now()*.001)
+      const now=performance.now()*.001
+      display.draw(f,lastFrame?Math.min(.05,now-lastFrame):1/60,now)
+      lastFrame=now
     }
     if(prev!==left){
       prev=left

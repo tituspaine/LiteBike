@@ -4,77 +4,138 @@ import * as T from 'three';
 
 const PI = Math.PI, TAU = 2 * PI, up = new T.Vector3(0,1,0);
 const frames = new Map();
-const finish = {
-  champagne: ['#ffc858'], gold: ['#f1a442',.62,.248], obsidian:['#1d1827',.61,.22],
-  pearl: ['#d6e4fa',.36,.25],
-  carbon: ['#171a22', .42,.39], rubber: ['#16161d',.12,.65],
-  tread: ['#0b0b10', .12,.85], alloy: ['#7b8592',.74,.25],
-  ceramic: ['#404854',.48,.31], steel: ['#2c3037',.83,.27],
-  copper: ['#cd6b3d',.78,.25], textile: ['#20212b',.08,.77],
-  visor: ['#413e60',.88,.13], glass: ['#121826',.83,.1],
-  paint: ['white',.46,.21], neon: ['white'], white: ['#deffff'],
-  brake: ['#ff142d'], black: ['#090a0d'], inlay: ['#a6b9cc']
-};
-const raceColors=Object.fromEntries(Object.entries(finish).map(([name,[base]])=>[name,new T.Color(base)]));
-// The showroom uses vertex colors for fixed finishes with the same response
-// to light. Recolorable paint and lamps remain independent materials.
-const family={copper:'alloy',steel:'alloy',tread:'rubber',textile:'rubber',carbon:'ceramic',
-  inlay:'white',black:'white',champagne:'white',brake:'white',visor:'glass'};
-function build(detail,config=0,suited=true) {
-  const batches = new Map();
-  let side = 1, axle = 0;
-  function V([z,y,x=0]) { return new T.Vector3(side*x,y,z); }
-  // Keep the original vertex indices from each shape. The high resolution
-  // showroom groups by finish and axle, racing groups by interchangeable part.
-  function batch(name) {
-    const type=detail ? family[name]||name : 'race',key=detail ? axle+':'+type : type;
-    if(!batches.has(key)) batches.set(key,{type,axle:detail?axle:0,p:[],n:[],c:[],indices:[]});
-    return batches.get(key);
+// [albedo, optical response in paintFragment]. The high bits of the
+// response tag identify the mesh's axle or rider rig. All finishes on a
+// chassis share one draw, including moving parts and the livery.
+const palette={
+  ceramic:['#404854',0], pearl:['#d6e4fa',0],
+  neon:['white',1], paint:['white',2], visor:['#413e60',3], glass:['#121826',4],
+  rubber:['#16161d',5], tread:['#0b0b10',5], carbon:['#171a22',6], textile:['#20212b',7],
+  alloy:['#7b8592',8], steel:['#2c3037',8], copper:['#cd6b3d',8],
+  gold:['#f1a442',8], obsidian:['#1d1827',8],
+  brake:['#ff142d',9], white:['#deffff',10],
+  champagne:['#ffc858',11], black:['#090a0d',11], inlay:['#a6b9cc',11]
+}
+const finishes=Object.fromEntries(Object.entries(palette).map(([name,[css,kind]])=>[name,{color:new T.Color(css),kind}]))
+const circles=new Map();
+function circle(n){
+  if(!circles.has(n))circles.set(n,Array.from({length:n+1},(_,i)=>[Math.cos(TAU*i/n),Math.sin(TAU*i/n)]));
+  return circles.get(n)
+}
+// A growable scratch stream. Groups of three, four and six scalars cover
+// positions, surface records and indexed quads. Each body fits Uint16 indices.
+class Stream {
+  constructor(Type,count){
+    this.data=new Type(count)
+    this.length=0
   }
+  push(a,b,c,d,e,f){
+    const i=this.length,n=arguments.length
+    if(i+n>this.data.length){
+      const next=new this.data.constructor(this.data.length*2)
+      next.set(this.data)
+      this.data=next
+    }
+    const data=this.data
+    data[i]=a
+    if(n>1)data[i+1]=b
+    if(n>2)data[i+2]=c
+    if(n>3)data[i+3]=d
+    if(n>4)data[i+4]=e
+    if(n>5)data[i+5]=f
+    this.length+=n
+  }
+  attribute(size){
+    const data=this.length<this.data.length*.84?this.data.slice(0,this.length):this.data.subarray(0,this.length)
+    return new T.BufferAttribute(data,size)
+  }
+}
+
+function build(detail,config=0,suited=true,track=false) {
+  const near=detail||track
+  // The dimensions follow measured high-water marks for each body. Build
+  // in typed arrays to avoid large object arrays and whole-buffer copies.
+  const capacity=config?2048:detail?49152:track?10240:4608
+  const batch={
+    p:new Stream(Float32Array,3*capacity),
+    n:new Stream(Float32Array,3*capacity),
+    c:new Stream(Float32Array,4*capacity),
+    indices:new Stream(Uint16Array,4*capacity)
+  };
+  let side=1,axle=0;
+  function V([z,y,x=0]){return new T.Vector3(side*x,y,z)}
   function part(name,g) {
-    const dest=batch(name), offset=dest.p.length/3;
+    const dest=batch,offset=dest.p.length/3;
     if(!g.attributes.normal)g.computeVertexNormals();
     const p=g.attributes.position.array,n=g.attributes.normal.array;
-    for(let i=0;i<p.length;i+=3) {
+    for(let i=0;i<p.length;i+=3){
       dest.p.push(p[i],p[i+1],p[i+2]);
       dest.n.push(n[i],n[i+1],n[i+2]);
     }
-    if(g.index) {
-      const ids=g.index.array;
-      for(let i=0;i<ids.length;i++)dest.indices.push(offset+ids[i]);
-    } else {
-      for(let i=0;i<p.length/3;i++)dest.indices.push(offset+i);
-    }
-    paintVertices(dest,name,p.length/3);
+    const ids=g.index?.array;
+    if(ids)for(let i=0;i<ids.length;i++)dest.indices.push(offset+ids[i]);
+    else for(let i=0;i<p.length/3;i++)dest.indices.push(offset+i);
+    paintVertices(name,p.length/3);
   }
-  function paintVertices(dest,name,count){
-    const col=raceColors[name];
-    if(detail){
-      if(name!=='neon'&&name!=='paint')for(let i=0;i<count;i++)dest.c.push(col.r,col.g,col.b);
-      return;
-    }
-    const kind=name==='neon'?3:name==='paint'?2:finish[name].length===1?1:0;
-    for(let i=0;i<count;i++)dest.c.push(col.r,col.g,col.b,kind+4*axle);
+  function paintVertices(name,count){
+    const {color:col,kind}=finishes[name],tag=kind+16*axle;
+    for(let i=0;i<count;i++)batch.c.push(col.r,col.g,col.b,tag);
   }
   const normal=new T.Vector3(), edge=new T.Vector3();
   function triangles(name,vs) {
-    const dest=batch(name);
+    const dest=batch;
     for(let i=0;i<vs.length;i+=3){
       const a=vs[i],b=vs[i+1],c=vs[i+2],index=dest.p.length/3;
       normal.subVectors(b,a).cross(edge.subVectors(c,a)).normalize();
-      dest.p.push(a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z);
+      dest.p.push(a.x,a.y,a.z,b.x,b.y,b.z);dest.p.push(c.x,c.y,c.z);
       dest.indices.push(index,index+1,index+2);
       for(let j=0;j<3;j++)dest.n.push(normal.x,normal.y,normal.z);
     }
-    paintVertices(dest,name,vs.length);
+    paintVertices(name,vs.length);
   }
   function band(m,rowA,rowB) {
     const vs=[];
     for(let i=0;i<rowA.length-1;i++) vs.push(rowA[i],rowA[i+1],rowB[i],rowB[i],rowA[i+1],rowB[i+1]);
     triangles(m,vs);
   }
-  // Faceted wrap between cross sections [z,lo,hi,halfWidth,optional bevel].
+  // Swept fairings with a round shoulder, a tight lower chine and a
+  // stamped upper lip. The continuous normals carry the studio reflection.
   function shell(m,sections) {
+    const rounded=near&&sections.length>=3
+    if(rounded){
+      const base=batch.p.length/3
+      const profile=[[-.62,0], [.62,0],[.90,.075],[1,.27],[1,.60],[.935,.82],[.71,.966],[.30,1],[-.30,1],[-.71,.966],[-.935,.82],[-1,.60],[-1,.27],[-.90,.075]]
+      const n=profile.length
+      const rows=[]
+      for(let i=0;i<sections.length;i++){
+        rows.push(sections[i])
+        if(detail&&i<sections.length-1){
+          const a=sections[Math.max(0,i-1)],b=sections[i],c=sections[i+1],d=sections[Math.min(sections.length-1,i+2)]
+          rows.push(b.map((v,j)=>j?Math.max(Math.min(v,c[j]),Math.min(Math.max(v,c[j]),(9*(v+c[j])-a[j]-d[j])/16)):(v+c[j])/2))
+        }
+      }
+      const v=(row,j)=>{
+        const [z,l,h,w]=rows[row],[x,t]=profile[(j+n)%n]
+        return V([z,l+(h-l)*t,w*x])
+      }
+      const N=new T.Vector3()
+      for(let i=0;i<rows.length;i++)for(let j=0;j<n;j++){
+        const a=v(i,j)
+        const tangent=v(i,j+1).sub(v(i,j-1)),along=v(Math.min(i+1,rows.length-1),j).sub(v(Math.max(0,i-1),j))
+        N.crossVectors(tangent,along).normalize()
+        batch.p.push(a.x,a.y,a.z);batch.n.push(N.x,N.y,N.z)
+        if(i){
+          const p=base+i*n+j,q=base+i*n+(j+1)%n
+          batch.indices.push(p-n,q-n,p,q-n,q,p)
+        }
+      }
+      paintVertices(m,n*rows.length)
+      for(const i of [0,rows.length-1]){
+        const row=Array.from({length:n+1},(_,j)=>v(i,j))
+        band(m,row,Array(n+1).fill(row[0].clone().lerp(row[7],.5)))
+      }
+      return
+    }
     let prev;
     for (const [z,l,h,w,b=.25] of sections) {
       const v=(x,t)=>V([z,l+t*(h-l),w*x]), row=[
@@ -86,34 +147,98 @@ function build(detail,config=0,suited=true) {
     band(m,prev,Array(prev.length).fill(prev[0].clone().lerp(prev[4],.5)));
   }
   function panel(m,points,depth=0) {
-    const vs=points.map(V), face=T.ShapeUtils.triangulateShape(points.map(([z,y])=>new T.Vector2(z,y)),[]);
+    const vs=points.map(V),face=T.ShapeUtils.triangulateShape(points.map(([z,y])=>new T.Vector2(z,y)),[]);
     triangles(m,face.flatMap(tri=>tri.map(i=>vs[i])));
     if(depth) {
       const rim=vs.concat([vs[0]]);
       band(m,rim,rim.map(v=>v.clone().add(new T.Vector3(-side*depth,0,0))));
     }
   }
-  function rod(m,a,b,r,t=r,n=detail?10:5) {
-    const A=V(a),B=V(b),d=B.clone().sub(A);
-    const g=new T.CylinderGeometry(t,r,d.length(),n,1);
-    g.applyQuaternion(new T.Quaternion().setFromUnitVectors(up,d.normalize()));
-    const c=A.lerp(B,.5);
-    part(m,g.translate(c.x,c.y,c.z));
+  // Emit indexed cylinders straight into the finished vertex buffers.
+  // Hundreds of fork fittings, brake bolts, pipes and bearings share the
+  // same cached unit circles. No intermediate Three geometry or matrix.
+  function rod(m,a,b,r,t=r,n=detail?9:5) {
+    const A=V(a),B=V(b),axis=B.clone().sub(A).normalize()
+    const right=new T.Vector3().crossVectors(Math.abs(axis.y)>.96?new T.Vector3(1,0,0):up,axis).normalize()
+    const top=axis.clone().cross(right),q=new T.Vector3()
+    const base=batch.p.length/3
+    const slope=(r-t)/Math.max(1e-5,A.distanceTo(B)),factor=1/Math.sqrt(1+slope*slope)
+    const table=circle(n)
+    for(let k=0;k<n;k++){
+      const [x,y]=table[k]
+      q.copy(right).multiplyScalar(x).addScaledVector(top,y)
+      batch.p.push(A.x+r*q.x,A.y+r*q.y,A.z+r*q.z,B.x+t*q.x,B.y+t*q.y,B.z+t*q.z)
+      q.addScaledVector(axis,slope).multiplyScalar(factor)
+      batch.n.push(q.x,q.y,q.z,q.x,q.y,q.z)
+      const i=base+2*k,j=base+2*((k+1)%n)
+      batch.indices.push(i,j,i+1,i+1,j,j+1)
+    }
+    for(let i=0;i<2;i++){
+      const start=batch.p.length/3,s=i?1:-1
+      for(let k=0;k<n;k++){
+        const at=3*(base+i+2*k)
+        batch.p.push(batch.p.data[at],batch.p.data[at+1],batch.p.data[at+2])
+        batch.n.push(s*axis.x,s*axis.y,s*axis.z)
+        if(k>1)batch.indices.push(start,start+k-1,start+k)
+      }
+    }
+    paintVertices(m,n*4)
   }
   function bulb(m,a,rx,ry,rz,tilt=0,hi=false) {
-    const c=V(a);
-    part(m,new T.SphereGeometry(1,...(detail?(hi?[32,20]:[14,10]):[7,5])).scale(rx,ry,rz).rotateX(tilt).translate(c.x,c.y,c.z));
+    const c=V(a),n=detail?(hi?28:12):track?9:7,steps=detail?(hi?18:8):track?6:5;
+    const base=batch.p.length/3,ca=Math.cos(tilt),sa=Math.sin(tilt)
+    const table=circle(n),profile=circle(steps*2)
+    for(let j=0;j<=steps;j++){
+      const [y,s]=profile[j]
+      for(let k=0;k<n;k++){
+        const x=s*table[k][0],z=s*table[k][1]
+        batch.p.push(c.x+x*rx,c.y+ca*y*ry-sa*z*rz,c.z+sa*y*ry+ca*z*rz);
+        normal.set(x/rx,ca*y/ry-sa*z/rz,sa*y/ry+ca*z/rz).normalize()
+        batch.n.push(normal.x,normal.y,normal.z)
+        const i=base+j*n+k,l=base+j*n+(k+1)%n
+        if(j>0&&j<steps)batch.indices.push(i-n,l,i)
+        if(j>1)batch.indices.push(i-n,l-n,l)
+      }
+    }
+    paintVertices(m,(steps+1)*n)
   }
   function ring(m,z,y,x,r,u,n=48,arc=TAU,at=0) {
-    part(m,new T.TorusGeometry(r,u,detail?6:3,n,arc).rotateZ(at).rotateY(PI/2).translate(x*side,y,z));
+    const base=batch.p.length/3,sw=detail?5:3,h=circle(sw),main=circle(n)
+    for(let j=0;j<=n;j++){
+      // Torus across the X axis. Azimuth is measured from the crown.
+      const a=at+j*arc/n,C=(at===0&&arc===TAU)?main[j][0]:Math.cos(a),S=(at===0&&arc===TAU)?main[j][1]:Math.sin(a)
+      for(let k=0;k<sw;k++){
+        const [d,w]=h[k],q=r+u*d
+        batch.p.push(side*(x+u*w),y+C*q,z+S*q)
+        batch.n.push(side*w,C*d,S*d)
+        if(j){
+          const i=base+j*sw+k,l=base+j*sw+(k+1)%sw
+          batch.indices.push(i-sw,l-sw,i,i,l-sw,l)
+        }
+      }
+    }
+    paintVertices(m,(n+1)*sw)
   }
   function lathe(m,z,y,profile,n) {
-    const pts=profile.map(([x,r])=>new T.Vector2(r,x));
-    part(m,new T.LatheGeometry(pts,n).rotateZ(-PI/2).translate(0,y,z));
+    const start=batch.p.length/3,table=circle(n)
+    for(let j=0;j<profile.length;j++){
+      const [x,r]=profile[j]
+      const [ax,ar]=profile[Math.max(j-1,0)],[bx,br]=profile[Math.min(j+1,profile.length-1)]
+      const s=1/Math.max(1e-6,Math.hypot(bx-ax,br-ar))
+      for(let i=0;i<n;i++){
+        const [a,b]=table[i]
+        batch.p.push(x,y+r*a,z+r*b)
+        batch.n.push((ar-br)*s,(bx-ax)*a*s,(bx-ax)*b*s)
+        if(j){
+          const p=start+j*n+i,q=start+j*n+(i+1)%n
+          batch.indices.push(p-n,q-n,p,p,q-n,q)
+        }
+      }
+    }
+    paintVertices(m,n*profile.length)
   }
-
   function helmetPanel(m,profile,arc=PI,offset=0) {
-    const points=[],indices=[],n=detail?28:10;
+    const points=[],indices=[],n=detail?28:track?18:8;
     profile.forEach(([h,w,f,b,tilt=0],j)=>{
       for(let i=0;i<=n;i++){
         const a=arc*(2*i/n-1)+offset,t=Math.cos(a);
@@ -239,14 +364,18 @@ function build(detail,config=0,suited=true) {
         panel('paint',[[-.847,.529,.642],[-.569,.279,.681],[-.084,.488,.672],[-.491,.49,.694]]);
         // These modular emitters stay outboard of the coaxial drives.
         for(const [z,y,w] of [[-1.38,.607,.418],[1.34,.662,.477]]) {
+          axle=z>0?2:1
           const a=(q,r,d)=>[z+Math.sin(q)*r,y+Math.cos(q)*r,w+d];
           for(let i=0;i<4;i++){
             const q=i*PI/2+.03;
+            const mount=t=>[V(a(q+t,.384,-.236)),V(a(q+t+.05,.414,-.056)),V(a(q+t+.11,.537,.038))]
+            band('steel',mount(.163),mount(.39))
             panel('obsidian',[a(q,.532,.031),a(q+.41,.607,.062),a(q+.961,.537,.045),a(q+.68,.466,.011)],.08);
             panel('champagne',[a(q,.541,.044),a(q+.423,.608,.084),a(q+.972,.539,.059),a(q+.389,.531,.068)],.025);
             if(detail)ring('neon',z,y,w+.029,.462,.011,10,1.036,q);
           }
         }
+        axle=0
         // Reactor rotor and floating segmented field.
         const z=-.467, y=.739;
         rod('gold',[z,y,.462],[z,y,.681],.367,.34,detail?32:10);
@@ -330,8 +459,27 @@ function build(detail,config=0,suited=true) {
   // Two rim-drive assemblies. Only the rotating batches move about their axles.
   for (const back of [false,true]) {
     const z=back?1.34:-1.38, R=back?.65:.595, w=back?.305:.233;
-    const cy=R+.012, n=detail?56:14, r=R-.125;
+    const cy=R+.012, n=detail?36:track?26:12, r=R-.125;
     axle=back?2:1;
+    if(track){
+      const crown=[[0,R],[.48*w,R-.009],[.81*w,R-.043],[.985*w,R-.11],[w,r-.046]]
+      lathe('rubber',z,cy,[...crown.slice(1).reverse().map(([x,q])=>[-x,q]),...crown],n)
+      lathe('steel',z,cy,[[-w,r-.047],[-w*.96,r-.103],[w*.96,r-.103],[w,r-.047]],n)
+      for(side of [-1,1]){
+        const radial=(a,radius,x)=>V([z+Math.sin(a)*radius,cy+Math.cos(a)*radius,x*w])
+        ring('neon',z,cy,w,r-.018,.019,n)
+        ring('alloy',z,cy,w*.98,r-.081,.012,n)
+        for(let i=0;i<7;i++){
+          const a=TAU*i/7
+          band('alloy',[radial(a,.061,.52),radial(a+.24,r-.087,.92)],[radial(a+.49,.071,.56),radial(a+.46,r-.085,.92)])
+          band('paint',[radial(a,.096,.62),radial(a+.24,r-.094,.94)],[radial(a+.16,.10,.66),radial(a+.31,r-.093,.94)])
+        }
+        rod('steel',[z,cy,0],[z,cy,w*.66],.13,.102,10)
+        rod('neon',[z,cy,w*.66],[z,cy,w*.69],.074,.077,8)
+        rod('steel',[z,cy,w*.69],[z,cy,w*.73],.058,.06,6)
+      }
+      continue;
+    }
     if (!detail) {
       lathe('rubber',z,cy,[[-w,r-.045],[-w,r+.056],[-w*.55,R],[w*.55,R],[w,r+.056],[w,r-.045],[-w,r-.045]],n);
       for(side of [-1,1]) {
@@ -354,14 +502,12 @@ function build(detail,config=0,suited=true) {
     const prof=[[0,R],[w*.38,R-.007],[w*.66,R-.021],[w*.86,R-.053],[w*.97,R-.089],[w,r+.008],[w*.95,r-.015]];
     lathe('rubber',z,cy,[...prof.slice(1).reverse().map(([x,v])=>[-x,v]),...prof],n);
     lathe('steel',z,cy,[[-w,r-.015],[-w*.9,r+.01],[w*.9,r+.01],[w,r-.015],[w,r-.08],[w*.79,r-.108],[-w*.79,r-.108],[-w,r-.08],[-w,r-.015]],n);
-    // Chevron grooves, floating rotor laminations and etched rim ticks.
+    // Floating rotor laminations and etched rim ticks.
     for (side of [-1,1]) {
       const polar=(a,rad,x)=>[z+Math.sin(a)*rad,cy+Math.cos(a)*rad,x];
       const at=(a,rad,x)=>V(polar(a,rad,x));
       for(let j=0;j<36;j++) {
         const a=j*TAU/36;
-        const arc=(t)=>prof.slice(0,5).map(([x,rr],i)=>at(a+.032*i+t,rr+.0015,x));
-        band('tread',arc(0),arc(.023));
         if(j%3===0) {
           const pad=(t)=>[at(a+t,r-.03,w*.82),at(a+.12+t,r-.12,w*.92),at(a+.22+t,r-.151,w*.85)];
           band('alloy',pad(0),pad(.065));
@@ -419,7 +565,24 @@ function build(detail,config=0,suited=true) {
   }
 
   for (side of [-1,1]) {
-    // Hollow swingarms leave the wheel center open.
+    // Link the fork and swingarm to fixed hub carriers. The rotating rims
+    // and brake rotors pass behind the bearing caps.
+    if(near){
+      panel('steel',[[-1.441,.674,.286],[-1.043,.775,.337],[-1.048,.426,.33],[-1.13,.396,.332],[-1.441,.544,.297]],.042)
+      panel('ceramic',[[-1.413,.663,.298],[-1.077,.731,.348],[-1.073,.628,.348],[-1.357,.557,.311]])
+      panel('paint',[[-1.352,.653,.329],[-1.101,.704,.358],[-1.211,.653,.348]])
+      panel('steel',[[.802,.545,.386],[1.339,.755,.378],[1.433,.707,.38],[1.414,.309,.374],[1.275,.283,.369],[1.305,.546,.388],[.918,.445,.398]],.046)
+      panel('ceramic',[[.741,.452,.411],[1.349,.758,.385],[1.397,.611,.388],[1.037,.439,.409]])
+      panel('paint',[[.842,.473,.414],[1.211,.663,.397],[1.206,.616,.398]])
+      for(const [z,y,x] of [[-1.38,.607,.317],[1.34,.662,.392]]){
+        const n=detail?14:8
+        rod('steel',[z,y,.137],[z,y,x],.073,.095,n)
+        rod('alloy',[z,y,x],[z,y,x+.017],.084,.073,n)
+        rod('black',[z,y,x+.017],[z,y,x+.032],.068,.056,n)
+        rod('neon',[z,y,x+.032],[z,y,x+.036],.025,.025,6)
+        if(detail)ring('copper',z,y,x,.066,.009,20)
+      }
+    }
     rod('ceramic',[-.867,1.21,.29],[-1.067,.45,.299],.077);
     rod('steel',[.34,.474,.36],[1.132,.323,.369],.085);
     panel('ceramic',[[.344,.638,.356],[1.09,.483,.373],[1.402,.339,.37],[1.433,.235,.368],[1.124,.213,.369],[.41,.374,.353]],.06);
@@ -459,7 +622,7 @@ function build(detail,config=0,suited=true) {
     panel('paint',[[.698,1.147,.369],[1.558,1.484,.221],[1.533,1.421,.25],[1.085,1.219,.325]],.014);
     rod('brake',[1.579,1.416,.045],[1.573,1.455,.233],.026,.029,6);
     rod('white',[-1.554,1.141,.095],[-1.386,1.131,.334],.021,.026,6);
-    if(detail) {
+    if(near) {
       rod('neon',[-1.52,1.106,.172],[-1.158,1.034,.423],.007,.012);
       panel('glass',[[-1.514,1.21,.215],[-1.023,1.302,.371],[-.766,1.315,.393],[-1.234,1.203,.421]],.016);
       panel('neon',[[-1.468,1.204,.264],[-.822,1.28,.427],[-1.224,1.21,.439]]);
@@ -484,14 +647,85 @@ function build(detail,config=0,suited=true) {
         const q=j*.025;
         panel('black',[[-.753+q,.601,.501],[-.736+q,.601,.501],[-.706+q,.654,.505],[-.725+q,.654,.505]]);
       }
-      for(const [z,y,x] of [[-.658,.385,.432],[-.788,.924,.464],[-.305,1.075,.46],[.824,1.121,.362],[1.305,1.323,.285]]) {
+      if(detail)for(const [z,y,x] of [[-.658,.385,.432],[-.788,.924,.464],[-.305,1.075,.46],[.824,1.121,.362],[1.305,1.323,.285]]) {
         rod('alloy',[z,y,x-.023],[z,y,x+.008],.014,.014,6);
         rod('black',[z,y,x+.009],[z,y,x+.011],.007,.007,6);
       }
       rod('brake',[1.56,1.394,.126],[1.46,1.371,.263],.012);
     }
   }
-  if(detail)for(const b of batches.values())b.parkedCount=b.indices.length;
+  if(near){
+    // Press-formed upper tank and chin spoiler. The service opening below
+    // the lamps is low enough to follow the steering fork.
+    side=1;
+    shell('carbon',[[-1.777,1.078,1.083,.106],[-1.612,1.11,1.194,.248],
+      [-1.281,1.205,1.332,.32],[-1.027,1.241,1.391,.309],[-.868,1.28,1.406,.243]])
+    shell('glass',[[-1.702,1.133,1.14,.103],[-1.363,1.266,1.331,.19],
+      [-1.08,1.315,1.43,.203],[-.818,1.344,1.5,.195],[-.744,1.328,1.457,.162]])
+    shell('paint',[[-1.76,1.083,1.091,.057],[-1.581,1.18,1.209,.039],[-1.403,1.277,1.286,.014]])
+    // Split rear cowl, vented aero deck and suspended split light bar.
+    shell('ceramic',[[.574,1.008,1.144,.302],[.758,1.087,1.267,.327],[1.143,1.229,1.444,.325],[1.552,1.376,1.482,.227],[1.677,1.397,1.453,.159]])
+    shell('carbon',[[.768,1.22,1.271,.198],[1.173,1.382,1.465,.235],[1.58,1.44,1.479,.212],[1.665,1.398,1.46,.147]])
+    shell('glass',[[1.59,1.363,1.496,.251],[1.687,1.373,1.431,.179]])
+    for(side of [-1,1]){
+      const a=V([1.633,1.431,.258]),b=V([1.707,1.402,0])
+      const rim=(point,t)=>point.clone().add(new T.Vector3(0,t,0))
+      band('brake',[a,b],[rim(a,.038),rim(b,.028)])
+      band('brake',[rim(a,-.015),rim(b,-.016)],[rim(a,-.026),rim(b,-.025)])
+      const top=[[.663,1.21,.301],[.84,1.315,.34],[1.147,1.445,.319],[1.377,1.5,.281],[1.699,1.475,.251]]
+      const down=[[.658,1.118,.343],[.84,1.184,.377],[1.147,1.315,.372],[1.377,1.374,.329],[1.641,1.415,.252]]
+      const inset=(p,q)=>V(p).lerp(V(q),.41)
+      band('paint',top.map(V),top.map((p,i)=>inset(p,down[i])))
+      band('carbon',top.map((p,i)=>inset(p,down[i])),down.map(V))
+      band('alloy',top.map(V),top.map(([z,y,x])=>V([z,y+.003,x-.044])))
+      for(let i=0;i<4;i++){
+        const z=.943+.093*i,y=1.362+.032*i
+        const l=V([z,y,.023]),r=V([z+.063,y+.019,.191])
+        band('steel',[l,r],[l.clone().add(new T.Vector3(0,.021,.031)),r.clone().add(new T.Vector3(0,.011,.023))])
+      }
+      // Twin headlamp lenses nested under an opaque brow. The thin lower
+      // running lights extend outward along the trailing edge of the ducts.
+      const A=[-1.719,1.103,.068],B=[-1.612,1.155,.28],C=[-1.321,1.166,.43],D=[-1.661,1.048,.186],E=[-1.462,1.069,.36]
+      triangles('glass',[A,B,D,B,D,E,B,E,C].map(V))
+      const row=[[-1.73,1.097,.098],[-1.624,1.152,.281],[-1.401,1.163,.414]]
+      band('white',row.map(V),row.map(([z,y,x])=>V([z-.008,y-.026,x+.004])))
+      band('neon',row.map(([z,y,x])=>V([z-.009,y-.045,x+.009])),row.map(([z,y,x])=>V([z-.007,y-.056,x+.012])))
+      if(track){
+        rod('copper',[-.876,1.221,.31],[-1.154,.372,.339],.048,.063,7)
+        rod('steel',[-.971,.909,.311],[-1.1,.547,.344],.075,.071,7)
+        rod('alloy',[-.61,1.188,.342],[-.608,1.188,.536],.034,.043,7)
+        rod('neon',[-.61,1.188,.536],[-.608,1.188,.548],.041)
+        panel('ceramic',[[-1.3,1.08,.405],[-1.485,1.156,.402],[-.863,1.304,.44],[-.903,1.258,.482]],.027)
+        for(let i=0;i<4;i++){
+          const j=.074*i
+          rod('copper',[.404+j,.453+j,.322],[.445+j,.494+j,.322],.107,.103,7)
+        }
+        rod('carbon',[.559,.817,.313],[1.413,1.229,.336],.063,.128,8)
+      }
+      // The exhaust nozzle has a secondary shroud. Bake the tapered lips
+      // into the frame instead of drawing oversized cylindrical caps.
+      const port=(z)=>[z,1.176+(z-1.251)*.416,.337+(z-1.251)*.059]
+      const n=detail?19:10
+      rod('carbon',port(1.207),port(1.469),.135,.114,n)
+      rod('steel',port(1.463),port(1.596),.116,.105,n)
+      rod('alloy',port(1.58),port(1.613),.111,.108,n)
+      rod('black',port(1.61),port(1.619),.093,.082,n)
+      rod('copper',port(1.618),port(1.621),.071,.068,n)
+      rod('neon',port(1.622),port(1.625),.046,.046,n)
+      if(detail){
+        for(let j=0;j<6;j++){
+          const z=1.342+j*.032
+          rod(j===4?'copper':'alloy',port(z),port(z+.011),.128-.002*j,.129-.002*j,16)
+        }
+        for(const k of [0,1,2]){
+          const z=-1.651+k*.054
+          rod('alloy',[z,1.13+.004*k,.164+.038*k],[z+.003,1.161+.005*k,.167+.038*k],.009)
+        }
+      }
+    }
+  }
+
+  axle=4;
   if(suited){
   // Tucked rider. The helmet visor, rear spine and arm plates carry the livery.
   side=1;
@@ -505,28 +739,26 @@ function build(detail,config=0,suited=true) {
   helmetPanel('ceramic',[[1.421,.135,.243,.044,.015],[1.468,.201,.31,.138,.02],cheek,brow,[1.777,.22,.211,.203],[1.841,.143,.123,.15],[1.868,.074,.051,.077],[1.872,.001,.001,.001]]);
   helmetPanel('visor',[[1.574,.25,.319,.211,.031],[1.626,.26,.329,.225,.022],[1.693,.26,.298,.234],[1.724,.249,.272,.229,-.014]],1.72);
   helmetPanel('neon',[[1.722,.255,.28,.234,-.014],[1.738,.254,.271,.23,-.013]],1.95);
-  if(!detail){
+  if(!near){
     helmetPanel('neon',[[1.635,.256,.32,.222],[1.662,.259,.315,.228]],.94,PI);
     rod('neon',[.008,1.677],[.451,1.408],.026);
     for(side of [-1,1]){
+      axle=4
       rod('paint',[-.083,1.569,.29],[.074,1.404,.449],.041);
+      axle=0
       rod('brake',[1.592,1.425,.013],[1.582,1.465,.227],.043,.035);
       rod('steel',[.908,1.028,.296],[1.505,1.276,.322],.077,.113,6);
       rod('neon',[1.505,1.277,.322],[1.556,1.305,.323],.089,.073,6);
       rod('white',[1.546,1.302,.323],[1.566,1.315,.323],.042,.035,5);
     }
   }
+  axle=4
   if (detail) {
     helmetPanel('black',[[1.56,.248,.317,.208,.036],[1.579,.251,.319,.212,.031]],1.72);
     helmetPanel('glass',[[1.734,.251,.268,.225,-.014],[1.764,.231,.245,.212,-.014]],2.06);
     helmetPanel('paint',[[1.74,.252,.269,.227,-.013],[1.777,.222,.217,.207],[1.845,.147,.131,.155],[1.871,.074,.054,.081],[1.875,.001,.001,.001]],.21);
     helmetPanel('neon',[[1.635,.256,.32,.222],[1.662,.259,.315,.228]],.92,PI);
     bulb('carbon',[.319,1.2],.278,.177,.295,.48);
-    for(let j=0;j<6;j++){
-      let z=.003+j*.073,y=1.684-j*.045;
-      bulb('carbon',[z,y],.157,.047,.079,.47);
-      bulb('neon',[z,y+.038],.041,.012,.039,.47);
-    }
   }
   for (side of [-1,1]) {
     rod('textile',[.427,1.124,.181],[.031,.786,.403],.155,.122);
@@ -540,6 +772,7 @@ function build(detail,config=0,suited=true) {
 
     panel('neon',[[-.185,1.493,.288],[-.033,1.509,.414],[.068,1.473,.387],[.01,1.471,.405]]);
     if(detail){
+      axle=0
       // Radius rods, brake lever and finger protection.
       rod('copper',[-.781,1.312,.246],[-.693,1.241,.445],.024);
       rod('alloy',[-.731,1.26,.38],[-.691,1.246,.437],.037);
@@ -548,6 +781,7 @@ function build(detail,config=0,suited=true) {
       rod('alloy',[-.699,1.149,.403],[-.677,1.135,.544],.011);
       rod('alloy',[-.677,1.135,.544],[-.647,1.121,.553],.011);
       rod('alloy',[-.69,1.121,.233],[-.596,1.183,.536],.033);
+      axle=4
       for(let j=0;j<3;j++)rod('carbon',[-.63,1.238,.399+.029*j],[-.676,1.202,.395+.035*j],.023);
       rod('alloy',[-.46,1.194,.425],[-.435,1.19,.429],.081);
       rod('black',[-.205,1.17,.444],[-.185,1.17,.449],.095);
@@ -579,12 +813,48 @@ function build(detail,config=0,suited=true) {
       rod('neon',[-.286,1.649,.278],[-.286,1.649,.281],.018,.018);
     }
   }
+  if(near){
+    // Compression-fit spine plates follow the rider's crouched back. Each
+    // segment rotates as a unit with the torso as the pilot leans into a bend.
+    side=1
+    const P=(x,z,h=0)=>new T.Vector3(x,1.696-.602*z-.79*x*x+h,z)
+    for(let i=0;i<7;i++){
+      const z=.008+i*.068,w=.211-i*.009
+      const row=(q,r,h)=>[-1,-.72,-.19,.19,.72,1].map(s=>P(s*r,q+Math.abs(s)*.049,h))
+      const a=row(z,w,.002),b=row(z+.019,w+.005,.024),c=row(z+.067,w-.008,.003)
+      band('steel',a,b);band('carbon',b,c);band('rubber',c,row(z+.07,w-.014,-.032))
+      band(i===6?'brake':'neon',[P(-.036,z+.023,.025),P(.036,z+.023,.025)],[P(-.026,z+.055,.016),P(.026,z+.055,.016)])
+    }
+    for(side of [-1,1]){
+      const shield=[[.004,1.549,.345],[.165,1.477,.286],[.363,1.325,.264],[.491,1.123,.285]]
+      const spine=shield.map(([z,h,x])=>V([z,h+.024,x-.052]))
+      band('paint',shield.map(V),spine)
+      band('steel',spine,shield.map(([z,h,x])=>V([z,h+.052,x-.089])))
+      if(track){
+        bulb('carbon',[.01,1.166,.47],.107,.123,.116)
+        panel('ceramic',[[-.18,1.469,.417],[-.055,1.577,.346],[.074,1.491,.412],[.059,1.303,.493],[-.102,1.394,.46]],.067)
+        panel('paint',[[-.141,1.481,.442],[-.048,1.563,.382],[.049,1.49,.444],[-.04,1.493,.442]],.014)
+        panel('carbon',[[-.324,1.218,.524],[-.037,1.263,.531],[.084,1.131,.538],[-.193,1.078,.527]],.067)
+        panel('paint',[[-.38,1.213,.514],[-.061,1.227,.546],[.064,1.174,.547],[-.068,1.145,.55]])
+        rod('neon',[.024,1.143,.538],[.024,1.143,.554],.027)
+        rod('alloy',[.005,.768,.512],[.005,.768,.555],.059)
+        panel('ceramic',[[.043,.898,.519],[.331,1.149,.39],[.285,1.009,.449],[.093,.857,.528]],.028)
+        panel('paint',[[.09,.914,.523],[.329,1.153,.402],[.203,.981,.479]])
+        panel('ceramic',[[.078,.814,.521],[.372,.67,.478],[.554,.489,.458],[.406,.477,.484],[.082,.713,.523]],.034)
+        panel('paint',[[.058,.776,.531],[.293,.636,.514],[.334,.574,.508],[.105,.722,.534]])
+        panel('carbon',[[.323,.606,.509],[.519,.569,.482],[.53,.418,.484],[.212,.446,.496]],.042)
+        rod('steel',[-.286,1.649,.211],[-.286,1.649,.28],.067,.051,8)
+        rod('neon',[-.286,1.649,.28],[-.286,1.649,.282],.024,.023,6)
+      }
+    }
+    helmetPanel('carbon',[[1.688,.252,.293,.228],[1.742,.248,.27,.252,-.013],[1.771,.231,.225,.216]],1.149,PI)
+    helmetPanel('paint',[[1.69,.251,.296,.24],[1.707,.251,.29,.242]],1.03,PI)
+    helmetPanel('neon',[[1.632,.255,.325,.233],[1.647,.261,.32,.233]],.72,PI)
   }
   }
-  // Additional close-up geometry lives at the end of the same index buffers.
-  // Draw ranges hide it in races, including on desktops using the hero bike.
-  if(detail&&!config){
-    for(const b of batches.values()) b.trackCount=b.indices.length;
+  }
+  // Only the studio mesh needs close-up spokes, armor and cabling.
+  if(detail&&!config&&suited){
     // Twin swept spokes and a turned hub inside the magnetic drive rings.
     // The rear wheel has a larger axle cap and a denser turbine.
     for(const back of [false,true]){
@@ -613,25 +883,15 @@ function build(detail,config=0,suited=true) {
         rod('alloy',[z,y,w*.7],[z,y,w*.73],hub*.4,hub*.36,6);
         rod('steel',[z,y,w*.73],[z,y,w*.74],hub*.23,hub*.21,6);
 
-        // Shoulder sipes, molded double chevrons and sidewall stamping.
-        // Each tread follows the crowned tire rather than a flat decal.
+        // Sidewall stamps. The shader handles the crowned tread grooves.
         for(let j=0;j<36;j++){
-          const a=j*TAU/36;
-          const edge=(bias,h)=>[[.07,.001],[.38,.007],[.66,.021],[.86,.053],[.967,.089]]
-            .map(([x,d],i)=>at(a+.032*i+bias,R-d+h,x*w));
-          const first=edge(.024,.005),last=edge(.165,.005);
-          band('rubber',first,last);
-          band('tread',edge(.015,.0008),first);
-          band('tread',last,edge(.172,.0008));
-          band('tread',[at(a+.129,R-.001,w*.38),at(a+.178,R-.015,w*.66),at(a+.225,R-.047,w*.86)],
-            [at(a+.142,R-.001,w*.38),at(a+.197,R-.015,w*.66),at(a+.246,R-.047,w*.86)]);
-          const q=a+.043;
+          const q=j*TAU/36+.043;
           band(j%6===1?'alloy':'tread',[at(q,R-.103,w*1.006),at(q+.027,R-.103,w*1.006)],
             [at(q+.024,R-.09,w*.986),at(q+.056,R-.09,w*.986)]);
         }
       }
     }
-    axle=0;
+    axle=4;
     side=1;
     // Turn a fitted leather or hard-shell section between two body joints.
     // Profiles are normalized along each limb; the padding has its own radius.
@@ -659,6 +919,7 @@ function build(detail,config=0,suited=true) {
     }
     helmetPanel('neon',[[1.44,.193,.31,.12],[1.45,.201,.319,.13]],.21);
     for(side of [-1,1]){
+      axle=4
       const upper=[-.068,1.47,.238],elbow=[.018,1.157,.461],hand=[-.588,1.185,.429];
       const hip=[.429,1.121,.194],knee=[.018,.778,.409],heel=[.488,.546,.416];
       cuff('textile',upper,elbow,[[0,.125],[.29,.131],[.57,.116],[.82,.106],[1,.1]]);
@@ -715,6 +976,7 @@ function build(detail,config=0,suited=true) {
         panel('black',[[z,1.513,.235],[z+.02,1.552,.252],[z+.04,1.553,.256],[z+.02,1.512,.243]]);
       }
       helmetPanel('paint',[[1.769,.237,.237,.219],[1.785,.226,.223,.205]],.54,1.312*side);
+      axle=0
       // Lines follow the fairing instead of floating over the gas tank.
       pipe('steel',[[-.674,1.18,.427],[-.731,1.083,.453],[-.906,.978,.435],[-1.014,.829,.379],[-1.097,.448,.376]],.012);
       pipe('copper',[[-.672,1.156,.43],[-.73,1.071,.467],[-.903,.968,.444],[-.996,.811,.397],[-1.074,.446,.389]],.007);
@@ -731,271 +993,310 @@ function build(detail,config=0,suited=true) {
     }
 
   }
-  // Merge all like finishes once. Instances share the immutable vertex buffers.
-  return Array.from(batches.values(),({type,axle,p,n,c,indices,trackCount,parkedCount})=>{
-    const g=new T.BufferGeometry();
-    g.setAttribute('position',new T.Float32BufferAttribute(p,3));
-    g.setAttribute('normal',new T.Float32BufferAttribute(n,3));
-    g.setIndex(indices);
-    if(c.length)g.setAttribute(detail?'color':'surface',new T.Float32BufferAttribute(c,detail?3:4));
-    if(axle===3)g.translate(0,-.739,.467);
-    else if(axle) g.translate(0,axle===2?-.662:-.607,axle===2?-1.34:1.38);
-    g.computeBoundingSphere();
-    return {g,type,axle,parkedCount:config||axle?indices.length:parkedCount??0,trackCount:trackCount??(detail&&!config?0:indices.length)};
-  });
+  const g=new T.BufferGeometry()
+  g.setAttribute('position',batch.p.attribute(3))
+  g.setAttribute('normal',batch.n.attribute(3))
+  g.setAttribute('surface',batch.c.attribute(4))
+  if(batch.p.length/3>65535)throw new Error('Bike geometry exceeds Uint16 indices')
+  g.setIndex(batch.indices.attribute(1))
+  // Rotation and body roll can exceed the static geometry by a few cm.
+  g.boundingSphere=new T.Sphere(new T.Vector3(0,.97,0),2.56)
+  return g
 }
 
-// Soft light spill is geometric, so mobile browsers need no bloom pass.
-let glowGeometry, softLight;
-function addLamps(bike,mats) {
-  if(!glowGeometry) {
-    const positions=[],colors=[],indices=[];
-    for(const [z,y,x,r] of [[-1.38,.607,.264,.449],[1.34,.662,.331,.502]]) {
-      for(const s of [-1,1]) {
-        let row=0;
-        for(const [d,op] of [[-.14,0],[-.063,.09],[-.015,.26],[.013,.36],[.037,.15],[.11,0]]) {
-          for(let i=0;i<=56;i++) {
-            const a=TAU*i/56,n=positions.length/3;
-            positions.push(s*x,y+(r+d)*Math.cos(a),z+(r+d)*Math.sin(a));
-            colors.push(1,1,1,op);
-            if(i&&row)indices.push(n-58,n-57,n,n,n-1,n-58);
-          }
-          row++;
-        }
-      }
-    }
-    glowGeometry=new T.BufferGeometry();
-    glowGeometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
-    glowGeometry.setAttribute('color',new T.Float32BufferAttribute(colors,4));
-    glowGeometry.setIndex(indices);
-    const data=new Uint8Array(64*64*4);
-    for(let y=0;y<64;y++)for(let x=0;x<64;x++){
-      let d=Math.min(1,Math.hypot(x-31.5,y-31.5)/32);
-      data.set([255,255,255,Math.round(255*Math.pow(1-d,3))],(y*64+x)*4);
-    }
-    softLight=new T.DataTexture(data,64,64);
-    softLight.magFilter=T.LinearFilter;softLight.needsUpdate=true;
-  }
-  const light={transparent:true,depthWrite:false,toneMapped:false,blending:T.AdditiveBlending};
-  mats.spill=new T.MeshBasicMaterial({...light,side:T.DoubleSide,vertexColors:true});
-  mats.spill.forceSinglePass=true;
-  bike.add(new T.Mesh(glowGeometry,mats.spill));
-  mats.rear=new T.SpriteMaterial({...light,map:softLight,color:0xff242f});
-  mats.front=new T.SpriteMaterial({...light,map:softLight,color:0xc8f8ff});
-  for (const s of [-1,1]){
-    const rear=new T.Sprite(mats.rear);
-    rear.position.set(.157*s,1.449,1.632);
-    rear.scale.set(.88,.54,1);
-    const head=new T.Sprite(mats.front);
-    head.position.set(.259*s,1.153,-1.54);
-    head.scale.set(.76,.51,1);
-    bike.add(rear,head);
-  }
+// The geometry pool is shared by all bikes. Races and pit cameras use the
+// most visible parts of the same body with a lower spoke and bolt count.
+function geometry(tier,id=0,parked=false){
+  const key=tier*16+id+(parked?8:0)
+  if(!frames.has(key))frames.set(key,build(tier===2,id,!parked,tier===1))
+  return frames.get(key)
 }
 
-function raceFrame(id) {
-  const key='race'+id;
-  if(!frames.has(key))frames.set(key,build(false,id)[0].g);
-  return frames.get(key);
-}
-
-// One cheap shader covers all paint, emitters and trim. The fourth surface
-// component packs the livery and axle. Moving the wheels in the vertex stage
-// preserves their animation without a separate mesh per material and axle.
-function racingBike(color) {
-  const bike=new T.Group(), paint=new T.Color(color), angle=new T.Vector3();
-  const sine=new T.Vector3(), cosine=new T.Vector3(1,1,1);
-  const material=new T.ShaderMaterial({
-    uniforms:{paint:{value:paint},sine:{value:sine},cosine:{value:cosine}},
-    side:T.DoubleSide,
-    vertexShader:`
-      attribute vec4 surface;
-      uniform vec3 paint,sine,cosine;
-      varying vec3 tint;
-      void main() {
-        float axle=floor(surface.a*.25);
-        float kind=surface.a-axle*4.;
-        vec3 p=position,n=normal;
-        if(axle>0.){
-          vec2 center=axle==1.?vec2(.607,-1.38):axle==2.?vec2(.662,1.34):vec2(.739,-.467);
-          int rotor=int(axle)-1;
-          float ca=cosine[rotor],sa=sine[rotor];
-          mat2 spin=mat2(ca,sa,-sa,ca);
-          p.yz=spin*(p.yz-center)+center;
-          n.yz=spin*n.yz;
-        }
-        vec4 v=modelViewMatrix*vec4(p,1.);
-        vec3 N=normalMatrix*n;
-        vec3 V=normalize(-v.xyz);
-        if(dot(N,V)<0.)N=-N;
-        float key=max(0.,dot(N,vec3(-.48,.76,.43)));
-        float rim=1.-clamp(dot(N,V),0.,1.);
-        // Studio strips on both flanks and a narrow sunset reflection.
-        vec3 env=reflect(-V,N);
-        float strip=pow(max(0.,dot(env,vec3(.65,.706,.28))),24.);
-        float edge=pow(max(0.,dot(env,vec3(-.69,.49,.53))),16.);
-        float sky=1.-smoothstep(.0,.21,abs(env.y-.32));
-        vec3 base=kind>=2.?paint:surface.rgb;
-        vec3 lit=base*(.29+key*1.22)+vec3(.09,.132,.27)*rim*rim*rim
-          +vec3(.84,.88,1.)*strip+vec3(.78,.45,.32)*edge
-          +vec3(.115,.076,.18)*sky*sky;
-        tint=kind==1.||kind==3.?base:kind==2.?mix(lit,base,.51):lit;
-        gl_Position=projectionMatrix*v;
-      }
-    `,
-    fragmentShader:`
-      varying vec3 tint;
-      void main(){
-        gl_FragColor=vec4(tint,1.);
-        #include <colorspace_fragment>
-      }
-    `
-  });
-  const meshes=[new T.Mesh(raceFrame(0),material)], slots=[0,0];
-  bike.add(meshes[0]);
-  bike.userData.mounted=on=>{
-    if(!on&&!frames.has('parked'))frames.set('parked',build(false,0,false)[0].g);
-    meshes[0].geometry=on?raceFrame(0):frames.get('parked');
-  };
-  function swap(slot,id){
-    if(slots[slot]===id)return;
-    if(slots[slot])bike.remove(meshes[slots[slot]]);
-    if(id)bike.add(meshes[id]||=(new T.Mesh(raceFrame(id),material)));
-    slots[slot]=id;
-  }
-  bike.userData.configure=(model=0,kit=0)=>{
-    swap(0,model===4?7:model&3);
-    swap(1,kit&3?(kit&3)+3:0);
-  };
-  bike.userData.tint=cssColor=>paint.set(cssColor);
-  bike.userData.update=(dt=0,speed=0)=>{
-    angle.x=(angle.x-dt*speed/.595)%TAU;
-    angle.y=(angle.y-dt*speed/.65)%TAU;
-    angle.z=(angle.z-dt*(1.77+speed*.089))%TAU;
-    sine.set(Math.sin(angle.x),Math.sin(angle.y),Math.sin(angle.z));
-    cosine.set(Math.cos(angle.x),Math.cos(angle.y),Math.cos(angle.z));
-  };
-  return bike;
-}
-
-let warming=false;
+let warmed=false
 function warmFrames(){
-  if(warming||typeof window==='undefined')return;
-  warming=true;
-  let next=0;
-  function step(){
-    if(next>=8)return;
-    raceFrame(next++);
-    schedule();
+  if(warmed||typeof window==='undefined')return
+  warmed=true
+  const jobs=[()=>geometry(1,0,true),()=>geometry(1),...Array.from({length:8},(_,i)=>()=>geometry(0,i))]
+  let head=0
+  const next=()=>{
+    jobs[head++]()
+    if(head<jobs.length)schedule()
   }
-  function schedule(){
-    if(window.requestIdleCallback)window.requestIdleCallback(step,{timeout:650});
-    else setTimeout(step,95);
-  }
-  schedule();
+  const schedule=()=>window.requestIdleCallback?window.requestIdleCallback(next,{timeout:660}):setTimeout(next,135)
+  schedule()
 }
 
-export function makeBike(color='#c2ff36',detail=true,suited=true) {
-  if(!detail)return racingBike(color);
-  warmFrames();
-  if(!frames.has(true))frames.set(true,build(true));
-  const bike=new T.Group(),wheels=[],mats={},ranges=[];
-  let racer, racing=false, chassis=0, upgrade=0,showroom=true;
-  function makePart({g,type,axle,trackCount,parkedCount}) {
-    if(trackCount<g.index.count||(!suited&&parkedCount<g.index.count)){
-      // A separate range per instance. Attribute data stays on the shared GPU buffers.
-      const view=new T.BufferGeometry();
-      view.index=g.index;
-      view.attributes=g.attributes;
-      view.boundingSphere=g.boundingSphere;
-      if(!suited)view.setDrawRange(0,parkedCount);
-      else ranges.push([view,trackCount]);
-      g=view;
-    }
-    if(!mats[type]) {
-      const [base,metalness,roughness]=finish[type];
-      const vertexColors=g.hasAttribute('color');
-      const props={color:vertexColors?0xffffff:base,side:T.DoubleSide,vertexColors};
-      mats[type]=metalness==null?new T.MeshBasicMaterial({...props,toneMapped:false}):
-        new T.MeshStandardMaterial({...props,metalness,roughness});
-    }
-    const item=new T.Mesh(g,mats[type]);
-    item.name='R07 '+type;
-    if(axle===3){
-      item.position.set(0,.739,-.467);
-      wheels.push([item,0]);
-    }else if(axle){
-      item.position.set(0,axle===2?.662:.607,axle===2?1.34:-1.38);
-      wheels.push([item,axle===2?.65:.595]);
-    }
-    item.castShadow=true;item.receiveShadow=false;
-    return item;
-  }
-  for(const data of frames.get(true))if(suited||data.parkedCount)bike.add(makePart(data));
-  // Bounded per-instance object pool. All geometry is shared across riders.
-  const options=[], active=[0,0];
-  function swap(slot,id) {
-    if(active[slot]===id)return;
-    if(active[slot])bike.remove(...options[active[slot]]);
-    if(id) {
-      if(!options[id]){
-        const key='dock'+id;
-        if(!frames.has(key))frames.set(key,build(true,id));
-        options[id]=frames.get(key).map(makePart);
+// A single non-shadowing batch renders lamps. The radiance falls off at
+// grazing angles and the rear lamps spread in the direction of the exhaust.
+let lenses
+function lights(uniforms){
+  if(!lenses){
+    const p=[],uv=[],idx=[]
+    for(let i=0;i<2;i++)for(const side of [-1,1]){
+      const offset=p.length/3
+      for(const [u,v] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
+        p.push(...(i?[.173*side,1.429,1.716]:[.217*side,1.137,-1.709]))
+        uv.push(u,v)
       }
-      bike.add(...options[id]);
+      idx.push(offset,offset+1,offset+2,offset,offset+2,offset+3)
     }
-    active[slot]=id;
+    lenses=new T.BufferGeometry()
+    lenses.setAttribute('position',new T.Float32BufferAttribute(p,3))
+    lenses.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+    lenses.setIndex(idx)
+    lenses.boundingSphere=new T.Sphere(new T.Vector3(0,1,0),2.43)
   }
-  bike.userData.configure=(model=0,kit=0)=>{
-    chassis=model;upgrade=kit;
-    if(racing)return racer.userData.configure(model,kit);
-    swap(0,model===4?7:model&3);
-    swap(1,kit&3?(kit&3)+3:0);
-  };
-  if(!suited)bike.userData.canopy=t=>{
-    for(const panel of options[3]||[]){
-      panel.scale.set(.58+.42*t,.12+.88*t,.27+.73*t);
-      panel.position.y=(1-t)*.723;
-    }
-  };
-  addLamps(bike,mats);
-  bike.userData.showroom=on=>{
-    if(on===showroom)return;
-    showroom=on;
-    for(const [g,n] of ranges)g.setDrawRange(0,on?Infinity:n);
-  };
-  bike.userData.race=(active=false)=>{
-    if(active===racing)return;
-    racing=active;
-    if(active){
-      racer ||= racingBike(mats.neon.color);
-      racer.userData.configure(chassis,upgrade);
-      for(const obj of bike.children)obj.visible=false;
-      bike.add(racer);
+  const m=new T.ShaderMaterial({
+    uniforms,blending:T.AdditiveBlending,transparent:true,depthWrite:false,
+    vertexShader:`
+      varying vec2 q;
+      varying vec3 color;
+      uniform float boost;
+      void main(){
+        q=uv;
+        vec4 p=modelViewMatrix*vec4(position,1.);
+        float back=step(0.,position.z);
+        vec3 N=normalMatrix*vec3(0.,0.,sign(position.z));
+        float f=max(0.,dot(N,normalize(-p.xyz)));
+        color=mix(vec3(.46,.84,1.),vec3(1.,.043,.021)*(.8+boost*.88),back)*(.2+.8*f);
+        p.xy+=q*vec2(.47,.31);
+        gl_Position=projectionMatrix*p;
+      }`,
+    fragmentShader:`
+      varying vec2 q;
+      varying vec3 color;
+      void main(){
+        float d=dot(q,q);
+        float a=max(0.,1.-d);
+        float flare=max(0.,1.-25.*abs(q.y));
+        gl_FragColor=vec4(color,a*a*(.19+.9*flare*flare+.58/(1.+40.*d)));
+      }`
+  })
+  return new T.Mesh(lenses,m)
+}
+
+const paintVertex=/*glsl*/`
+  attribute vec4 surface;
+  uniform vec3 paint,sine,cosine;
+  uniform float lean,boost,suspension;
+  varying vec3 albedo,local,N,V;
+  varying float kind,tail;
+  void main(){
+    float group=floor(surface.a/16.);
+    kind=surface.a-group*16.;
+    vec3 p=position,n=normal;
+    local=p;
+    if(group==4.){
+      // Rider weight shifts into the bend while the head stays upright.
+      float upper=smoothstep(1.24,1.63,p.y);
+      float head=step(1.47,p.y)*step(p.z,-.11);
+      p.x-=lean*(.204*upper+.067*head);
+      p.y-=boost*.057*upper+.045*abs(lean)*upper;
+      p.z-=.093*boost*upper;
+      float pitch=.57*lean*head;
+      p.x+=pitch*(p.y-1.61);
+      n.xy=mat2(1.,-pitch,pitch,1.)*n.xy;
+      p.y+=suspension;
+    }else if(group>0.){
+      vec2 center=group==1.?vec2(.607,-1.38):group==2.?vec2(.662,1.34):vec2(.739,-.467);
+      int rotor=int(group)-1;
+      float ca=cosine[rotor],sa=sine[rotor];
+      mat2 spin=mat2(ca,sa,-sa,ca);
+      p.yz=spin*(p.yz-center)+center;
+      n.yz=spin*n.yz;
     }else{
-      bike.remove(racer);
-      for(const obj of bike.children)obj.visible=true;
-      bike.userData.configure(chassis,upgrade);
+      p.y+=suspension*smoothstep(.28,1.,position.y);
     }
-  };
-  bike.userData.tint=cssColor=>{
-    racer?.userData.tint(cssColor);
-    mats.neon.color.set(cssColor);
-    if(mats.paint){
-      mats.spill.color.set(cssColor);
-      mats.paint.color.set(cssColor);
-      mats.paint.emissive.copy(mats.paint.color).multiplyScalar(.21);
+    vec2 d=vec2(p.x,p.y-1.414);
+    tail=step(1.2,p.z)*max(0.,1.-dot(d,d)*9.);
+    vec4 view=modelViewMatrix*vec4(p,1.);
+    N=normalMatrix*n;
+    V=-view.xyz;
+    albedo=kind==1.||kind==2.?paint:surface.rgb;
+    gl_Position=projectionMatrix*view;
+  }`
+
+// Material tags are constant per triangle, so the fragment shader can skip
+// optical shading on emitters. One mipmapped studio panorama supplies the
+// bright overhead softboxes, the warm horizon and the blue floor reflection.
+const paintFragment=/*glsl*/`
+  varying vec3 albedo,local,N,V;
+  varying float kind,tail;
+  uniform float boost,banks;
+  uniform vec3 paint;
+  uniform sampler2D cards;
+  float sq(float v){return v*v;}
+  void main(){
+    float type=floor(kind+.5);
+    vec3 n=normalize(N),v=normalize(V);
+    if(dot(n,v)<0.)n=-n;
+    float facing=clamp(dot(n,v),0.,1.);
+    vec3 al=albedo,lit;
+    if(type==1.||type>=9.&&type<=11.){
+      lit=al;
+      if(type==1.)lit=mix(al,vec3(1.),boost*.44);
+      if(type==9.)lit+=vec3(.14,.025,.012)*boost;
+    }else{
+      bool paintwork=type==2.;
+      bool visor=type==3.;
+      bool glass=visor||type==4.;
+      bool tire=type==5.;
+      bool carbon=type==6.;
+      bool fabric=type==7.;
+      bool metal=type==8.;
+      float rough=tire?.64:fabric?.56:carbon?.365:glass?.085:paintwork?.18:metal?.24:.29;
+      float metalness=metal?.77:glass?.79:paintwork?.32:tire||fabric?.042:.46;
+      float ao=.45+.55*smoothstep(.02,.72,local.y);
+      float rim=1.-facing;
+      float f5=rim*sq(sq(rim));
+      vec3 f=mix(vec3(.056),al,metalness);
+      vec3 fresnel=f+(1.-f)*f5*(1.-rough);
+      vec3 env=reflect(-v,n);
+      vec3 world=env*mat3(viewMatrix);
+      vec3 sky=vec3(.18,.22,.35)*(.5+.5*world.y);
+      #ifndef DISTANT_RIDER
+        if(banks>.5){
+          vec2 uv=vec2(atan(world.z,world.x)*.15915494+.5,asin(clamp(world.y,-1.,1.))*.31830989+.5);
+          sky=textureLod(cards,uv,rough*7.6).rgb;
+        }
+        if(tire&&local.y<1.323&&abs(local.z)>.69){
+          // Chevron siping follows the spinning contact patch. Fade below
+          // one pixel rather than letting the stripes shimmer at speed.
+          vec2 wheel=local.yz-(local.z>0.?vec2(.662,1.34):vec2(.607,-1.38));
+          float phase=atan(wheel.y,wheel.x)*5.72958+abs(local.x)*3.24;
+          float mask=1.-smoothstep(.12,.46,fwidth(phase));
+          float groove=1.-smoothstep(.06,.135,abs(fract(phase)-.5));
+          al*=1.-groove*.84*mask;
+          sky*=1.-groove*.86*mask;
+        }
+        if(carbon||fabric){
+          vec2 uv=vec2(local.z+local.y*.38,local.y+local.x*.83)*(fabric?184.:103.);
+          vec2 fw=fwidth(uv);
+          float mask=1.-smoothstep(.25,.83,max(fw.x,fw.y));
+          float weave=step(.5,fract((floor(uv.x)+floor(uv.y))*.25));
+          float edge=mix(fract(uv.x),fract(uv.y),weave);
+          al*=1.+mask*(weave-.5)*.37;
+          sky*=1.+mask*(weave*.32-.21-.48*smoothstep(.34,.5,abs(edge-.5)));
+        }
+      #endif
+      // Strip specular highlights are evaluated in view space so the
+      // polished edges stay readable when a rider turns away from sunset.
+      float strip=max(0.,1.-abs(dot(env,vec3(.26,.88,-.40))-.36)*8.);
+      float band=max(0.,1.-abs(dot(env,vec3(-.79,.27,-.53))-.11)*15.);
+      sky+=(vec3(.49,.84,1.)*strip*strip+vec3(1.,.66,.51)*band*band)*(1.-rough)*.65;
+      float key=max(0.,dot(n,vec3(-.49,.809,.33)));
+      float edge=max(0.,dot(n,vec3(.64,.38,-.663)));
+      float moon=max(0.,dot(n,vec3(.361,.90,.21)));
+      vec3 light=vec3(.19,.207,.34)+key*vec3(1.02,1.12,1.32)+moon*.50+vec3(1.,.51,.32)*edge;
+      float coat=paintwork?.14:glass?.24:.045;
+      float gloss=1.-rough;
+      lit=al*light*(1.-metalness*.63)+sky*(fresnel*gloss+coat*gloss);
+      lit+=sq(sq(rim))*vec3(.11,.145,.24)+edge*edge*vec3(.11,.046,.025);
+      if(visor)lit+=mix(vec3(.06,.023,.16),vec3(.02,.24,.38),sq(rim));
+      if(paintwork)lit+=al*.135;
+      if(tire)lit*=vec3(.38,.425,.52);
+      lit*=ao;
+      // Keep a distinct emitter reflection on the tail and top of tire.
+      lit+=vec3(.31,.008,.013)*tail*(.62+.38*boost);
+      lit=lit*(1.+lit*.19)/(1.+lit*.78);
     }
-  };
-  bike.userData.tint(color);
-  // A single shared pit camera can show several bikes at different instants.
-  bike.userData.pitSpin=(distance,t)=>{
-    for(const [m,r] of wheels)m.rotation.x=r?-distance/r:-t*1.77;
-  };
-  bike.userData.update=(dt=0,speed=0)=>{
-    if(racing)return racer.userData.update(dt,speed);
-    for (const [m,r] of wheels) m.rotation.x=(m.rotation.x-dt*(r?speed/r:1.77+speed*.089))%TAU;
-  };
-  return bike;
+    gl_FragColor=vec4(lit,1.);
+    #include <colorspace_fragment>
+  }`
+
+export function makeBike(color='#c2ff36',detail=true,suited=true){
+  if(detail)warmFrames()
+  const bike=new T.Group(),api=bike.userData
+  const paint=new T.Color(color),angle=new T.Vector3(),sine=new T.Vector3(),cosine=new T.Vector3(1,1,1)
+  const uniforms={paint:{value:paint},sine:{value:sine},cosine:{value:cosine},lean:{value:0},
+    boost:{value:0},suspension:{value:0},cards:{value:null},banks:{value:0}}
+  const mat=new T.ShaderMaterial({
+    uniforms,side:T.DoubleSide,vertexShader:paintVertex,fragmentShader:paintFragment,
+    defines:detail?{}:{DISTANT_RIDER:1}
+  })
+  mat.onBeforeRender=(renderer,scene)=>{
+    const env=scene?.environment
+    if(env?.mapping===T.EquirectangularReflectionMapping&&uniforms.cards.value!==env){
+      uniforms.cards.value=env;uniforms.banks.value=1
+    }
+  }
+  let racing=false,parked=!suited
+  const body=new T.Mesh(geometry(detail?2:0,0,parked),mat)
+  body.castShadow=detail
+  bike.add(body)
+  const lamps=detail?lights(uniforms):null
+  if(lamps)bike.add(lamps)
+  let level=detail?2:0
+  const collection=[],slot=[0,0]
+  function ensure(){
+    const next=detail?(racing?1:2):parked?1:0
+    if(next===level&&parked===body.userData.parked)return
+    level=next;body.userData.parked=parked
+    body.geometry=geometry(level,0,parked)
+    body.castShadow=level===2
+    for(const id of slot)if(id){
+      collection[id].geometry=geometry(level===2?2:0,id)
+      collection[id].castShadow=level===2
+    }
+    if(!detail){
+      mat.defines=parked?{}:{DISTANT_RIDER:1}
+      mat.needsUpdate=true
+    }
+  }
+  body.userData.parked=parked
+  function swap(i,id){
+    if(slot[i]===id)return
+    if(slot[i])bike.remove(collection[slot[i]])
+    if(id){
+      if(!collection[id])collection[id]=new T.Mesh(undefined,mat)
+      const part=collection[id]
+      part.geometry=geometry(level===2?2:0,id)
+      part.castShadow=level===2
+      part.scale.setScalar(1);part.position.y=0
+      bike.add(part)
+    }
+    slot[i]=id
+  }
+  api.configure=(model=0,kit=0)=>{
+    api.chassis=model;api.kit=kit
+    swap(0,model===4?7:model&3)
+    swap(1,kit&3?(kit&3)+3:0)
+  }
+  api.tint=cssColor=>{
+    paint.set(cssColor)
+    api.paintCss=cssColor
+  }
+  api.mounted=on=>{parked=!on;ensure()}
+  api.canopy=t=>{
+    const shell=collection[3]
+    if(!shell)return
+    shell.scale.set(.58+.42*t,.12+.88*t,.27+.73*t)
+    shell.position.y=(1-t)*.723
+  }
+  api.showroom=on=>{
+    if(detail)api.race(!on)
+  }
+  api.race=(active=false)=>{
+    if(active===racing)return
+    racing=active;ensure()
+    if(!active){uniforms.lean.value=uniforms.boost.value=uniforms.suspension.value=0}
+  }
+  function sync(){
+    sine.set(Math.sin(angle.x),Math.sin(angle.y),Math.sin(angle.z))
+    cosine.set(Math.cos(angle.x),Math.cos(angle.y),Math.cos(angle.z))
+  }
+  api.pitSpin=(distance,t)=>{
+    angle.set(0,-distance/.65,-t*1.77);sync()
+  }
+  api.update=(dt=0,speed=0,time=0,lean=0,boost=0)=>{
+    angle.x=(angle.x-dt*speed/.595)%TAU
+    angle.y=(angle.y-dt*speed/.65)%TAU
+    angle.z=(angle.z-dt*(1.77+speed*.089))%TAU
+    sync()
+    uniforms.lean.value=lean
+    uniforms.boost.value=boost
+    uniforms.suspension.value=speed?.004*Math.sin(time*40)+.006*Math.sin(time*14)-.021*Math.abs(lean):0
+  }
+  api.configure();api.tint(color)
+  return bike
 }

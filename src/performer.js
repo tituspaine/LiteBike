@@ -1,5 +1,3 @@
-// A single clock drives the whole entrance. The actor is posed in bike-local
-// space so the pit cameras can reuse it for either team, in any order.
 import * as T from 'three'
 
 const V=T.Vector3, down=new V(0,-1,0),rest=new T.Quaternion(0,0,1,0), PI=Math.PI
@@ -7,8 +5,82 @@ const {lerp,smoothstep,clamp}=T.MathUtils
 const fabric=0x282c3c, armor=0x363c51, rubber=0x202238, steel=0x9ba6bd, trim=0x191b28
 const light='lamp',glass='visor'
 
+// One reusable armor mesh, a single rigid transform palette per actor. Every
+// vertex has exactly one attachment, so the GPU only fetches one matrix.
+let skin
+function armorSurface(palette,paint,pulse){
+  return new T.ShaderMaterial({
+    uniforms:{palette:{value:palette},paint:{value:paint},pulse},
+    side:T.DoubleSide,
+    vertexShader:`
+      uniform mat4 palette[17];
+      attribute vec4 pigment;
+      attribute float joint;
+      varying vec3 N,V,P;
+      varying vec4 coat;
+      void main(){
+        mat4 bone=palette[int(joint)];
+        vec4 p=modelMatrix*bone*vec4(position,1.);
+        vec3 axis=bone[1].xyz;
+        vec3 n=normal;
+        n.y/=max(.000001,dot(axis,axis));
+        N=mat3(modelMatrix)*mat3(bone)*n;
+        V=cameraPosition-p.xyz;
+        P=position;
+        coat=pigment;
+        gl_Position=projectionMatrix*viewMatrix*p;
+      }`,
+    fragmentShader:`
+      varying vec3 N,V,P;
+      varying vec4 coat;
+      uniform vec3 paint;
+      uniform float pulse;
+      float ribbon(float x,float w){return w*w/(x*x+w*w);}
+      void main(){
+        vec3 v=normalize(V),n=normalize(N);
+        if(dot(v,n)<0.)n=-n;
+        float glass=step(1.5,coat.a);
+        float lamp=step(.5,coat.a)-glass;
+        float metal=smoothstep(.015,.414,coat.b);
+        vec3 refl=reflect(-v,n);
+        float edge=pow(max(0.,1.-dot(v,n)),3.);
+        float q=pow(max(0.,refl.y),3.);
+        float side=ribbon(abs(refl.x)-.814,.045);
+        float grain=(sin((P.z+P.x)*960.)+sin(P.y*868.))*.5;
+        vec3 glow=mix(vec3(.38,.57,1.),paint,.66);
+        vec3 key=vec3(.68,.82,1.)*(.175+max(0.,dot(n,vec3(.5,.635,-.58)))*1.21);
+        vec3 rim=glow*max(0.,dot(n,vec3(-.74,.41,.52)))+vec3(.86,.43,.205)*max(0.,dot(n,vec3(.82,.22,.51)));
+        vec3 lit=coat.rgb*(key+2.1*rim)*(1.+grain*.081);
+        lit+=vec3(.15,.23,.38)*(q*.26+side*.19)*(.34+metal);
+        lit+=edge*(rim*.74+vec3(.115,.149,.18));
+        lit+=vec3(.79,.865,1.)*ribbon(refl.y-.627,.045+glass*.03)*(.033+metal*.44);
+        lit+=vec3(.038,.05,.08)*ribbon(refl.y+.124,.045);
+        if(glass>.5){
+          // Project the tunnel's staggered light banks onto smoked glass.
+          // A narrow crown picks up the ceiling. The lower half stays dark.
+          vec3 ray=refl/max(.18,max(abs(refl.x),max(abs(refl.z),abs(refl.y))));
+          vec2 grid=vec2(ray.x+.12*ray.y,ray.y-.085*ray.x);
+          float overhead=smoothstep(.065,.65,refl.y);
+          float module=fract(grid.x*2.1-.087);
+          float gap=smoothstep(.05,.135,module)*(1.-smoothstep(.89,.95,module));
+          float rail=ribbon(grid.y-.392,.014)+.85*ribbon(grid.y-.466,.009);
+          float strobe=ribbon(ray.z+.42,.032)*step(.74,refl.y);
+          float strip=ribbon(abs(grid.x)-.79,.019)*smoothstep(-.32,.46,grid.y);
+          lit=mix(vec3(.002,.003,.008),glow*.127,edge);
+          lit+=vec3(.005,.016,.045)*overhead;
+          lit+=vec3(.58,.73,.94)*(.51*rail+.83*strobe)*gap;
+          lit+=paint*(.27*strip+.116*ribbon(grid.y+.18,.018)*gap);
+          lit+=vec3(.31,.091,.024)*ribbon(grid.x-.53,.024)*smoothstep(-.13,.36,grid.y);
+        }
+        lit=mix(lit,paint*(.89+.12*pulse)+vec3(.035),lamp);
+        lit=mix(lit,vec3(.026,.035,.058),.33*smoothstep(7.,21.,length(V)));
+        gl_FragColor=vec4(lit/(1.+.45*lit),1.);
+        #include <colorspace_fragment>
+      }`
+  })
+}
 export function performer(){
-  const group=new T.Group(),bones=[], batches=new Map()
+  const group=new T.Group(),bones=[]
   function bone(){
     const b=new T.Bone()
     bones.push(b)
@@ -16,25 +88,20 @@ export function performer(){
     return b
   }
   const torso=bone(),pelvis=bone(),helmet=bone(),zip=bone(),slider=bone()
-  const suit=new T.MeshStandardMaterial({vertexColors:true,metalness:.26,roughness:.43,side:T.DoubleSide})
-  const lens=new T.MeshStandardMaterial({vertexColors:true,metalness:.84,roughness:.123,side:T.DoubleSide})
-  const neon=new T.MeshBasicMaterial({vertexColors:true,toneMapped:false,side:T.DoubleSide})
-
-  // Join rigid armor, boots and helmet panels into three draws. Each vertex
-  // follows one joint. The rounded gaskets conceal the gap at a bent joint.
+  helmet.scale.setScalar(.88)
+  const paint=new T.Color(),pulse={value:0}
+  const b=skin?null:{p:[],n:[],c:[],bone:[],ids:[]}
   function part(joint,finish,g){
-    const mat=finish===light?neon:finish===glass?lens:suit
-    if(!batches.has(mat))batches.set(mat,{p:[],n:[],c:[],bone:[],weights:[],ids:[]})
-    const b=batches.get(mat),offset=b.p.length/3,idx=bones.indexOf(joint)
-    const rgb=new T.Color(mat===neon?0xffffff:mat===lens?0x403758:finish)
+    const offset=b.p.length/3,idx=bones.indexOf(joint)
+    const kind=finish===light?1:finish===glass?2:0
+    const rgb=new T.Color(kind?0xffffff:finish)
     if(!g.attributes.normal)g.computeVertexNormals()
     const {position:p,normal:n}=g.attributes
     for(let i=0;i<p.count;i++){
       b.p.push(p.getX(i),p.getY(i),p.getZ(i))
       b.n.push(n.getX(i),n.getY(i),n.getZ(i))
-      b.c.push(rgb.r,rgb.g,rgb.b)
-      b.bone.push(idx,0,0,0)
-      b.weights.push(1,0,0,0)
+      b.c.push(rgb.r,rgb.g,rgb.b,kind)
+      b.bone.push(idx)
     }
     for(const k of g.index.array)b.ids.push(k+offset)
   }
@@ -57,6 +124,10 @@ export function performer(){
   function stripe(joint,finish,x,y,z,w,h,d,turn=0,tilt=0){
     part(joint,finish,new T.BoxGeometry(w,h,d).rotateZ(turn).rotateX(tilt).translate(x,y,z))
   }
+  const limbs=[-1,1].map(sign=>({
+    sign,thigh:bone(),shin:bone(),boot:bone(),arm:bone(),forearm:bone(),hand:bone()
+  }))
+  if(!skin){
   // Helmet with a recessed chin, brow, tinted wraparound shield and comms.
   shell(helmet,armor,[[-.215,.11,.141,-.044],[-.165,.191,.218,-.067],[-.1,.229,.247,-.043],
     [.053,.246,.243,-.02],[.117,.214,.204],[.188,.135,.141],[.213,.065,.071],[.217,.001,.001]],PI,20)
@@ -82,8 +153,7 @@ export function performer(){
     stripe(torso,trim,0,y,.157,.17,.064,.05)
     stripe(torso,light,0,y,.186,.063,.014,.006)
   }
-  const limbs=[-1,1].map(sign=>{
-    const thigh=bone(),shin=bone(),boot=bone(),arm=bone(),forearm=bone(),hand=bone()
+  for(const {sign,thigh,shin,boot,arm,forearm,hand} of limbs){
     for(const [finish,r,x] of [[trim,.074,.219],[steel,.053,.236],[light,.038,.246],[rubber,.025,.255]])
       part(helmet,finish,new T.CylinderGeometry(r,r,.015,12).rotateZ(PI/2).translate(sign*x,-.048,.014))
     stripe(torso,light,sign*.114,.493,-.174,.191,.032,.022,sign*.37)
@@ -103,7 +173,7 @@ export function performer(){
     stripe(boot,steel,0,-.047,-.208,.139,.027,.042)
     stripe(boot,light,0,-.049,.086,.13,.021,.038)
     shell(arm,fabric,[[0,.105,.104],[.21,.118,.113],[.68,.096,.097],[1,.074,.074]],PI,10)
-    round(arm,armor,0,.07,0,.136,.42,.142)
+    round(arm,trim,0,.074,0,.126,.388,.131)
     shell(arm,light,[[.22,.137,.139],[.307,.127,.129]],PI,10)
     shell(arm,trim,[[.39,.116,.109],[.498,.111,.104]],PI,10)
     round(forearm,trim,0,0,0,.089,.273,.09)
@@ -114,17 +184,28 @@ export function performer(){
     round(hand,armor,sign*.034,.012,-.026,.056,.072,.062)
     round(hand,trim,-sign*.063,.012,-.045,.035,.061,.037)
     for(let j=0;j<3;j++)stripe(hand,steel,sign*.05,-.036+j*.026,-.073,.041,.009,.018)
-    return {sign,thigh,shin,boot,arm,forearm,hand}
-  })
+  }
   // Curved gasket, visor surround, chin grille and two air slots.
   shell(helmet,trim,[[-.095,.239,.265,-.044],[-.083,.242,.268,-.044]],1.82,22)
   shell(helmet,trim,[[.071,.247,.243,-.026],[.092,.238,.228,-.018]],1.76,22)
+  shell(helmet,armor,[[.076,.253,.254,-.027],[.089,.25,.256,-.024],[.124,.219,.219,-.012]],1.51,26)
+  shell(helmet,steel,[[.075,.253,.256,-.026],[.078,.252,.256,-.026]],1.48,26)
+  shell(helmet,light,[[.094,.247,.254,-.024],[.099,.244,.25,-.022]],.68,18)
+  for(let j=0;j<3;j++){
+    const v=.129+j*.013
+    shell(helmet,trim,[[v,.231-j*.017,.222-j*.008,-.011],[v+.007,.224-j*.017,.218-j*.008,-.011]],.269,10)
+  }
+  shell(helmet,trim,[[-.206,.134,.178,-.076],[-.176,.194,.238,-.079],[-.153,.205,.251,-.071]],1.24,22)
+  shell(helmet,light,[[-.181,.191,.233,-.081],[-.176,.194,.238,-.081]],1.17,22)
+  shell(helmet,armor,[[-.217,.101,.164,-.064],[-.188,.167,.221,-.078],[-.184,.188,.229,-.077]],1.31,24)
   shell(helmet,rubber,[[-.166,.2,.243,-.068],[-.116,.235,.247,-.063]],.57,10)
   for(let i=0;i<3;i++){
     const h=-.163+i*.016
     shell(helmet,i===1?steel:armor,[[h,.214,.245,-.068],[h+.007,.22,.249,-.069]],.472,10)
   }
-  shell(torso,trim,[[.589,.228,.157],[.65,.181,.149],[.68,.148,.133]])
+  shell(torso,trim,[[.589,.228,.157],[.65,.181,.149],[.719,.143,.134]])
+  shell(torso,steel,[[.652,.188,.152],[.666,.182,.149]],1.92)
+  for(let j=0;j<3;j++)shell(torso,rubber,[[.67+j*.018,.17,.14],[.676+j*.018,.169,.139]],2.7)
   shell(torso,armor,[[.637,.187,.149],[.655,.18,.15]],1.56)
   shell(torso,steel,[[.142,.207,.156],[.156,.202,.158]],1.53)
   stripe(slider,steel,0,0,-.018,.048,.056,.023)
@@ -144,7 +225,21 @@ export function performer(){
       stripe(torso,armor,sign*.135,.288+i*.035,-.148-i*.007,.113,.009,.012,sign*.29)
       stripe(hand,trim,sign*.003,-.039+i*.036,-.071,.113,.028,.037)
     }
-    shell(arm,armor,[[.034,.131,.128],[.167,.144,.141],[.237,.14,.137]],1.72,10)
+    shell(arm,armor,[[-.288,.067,.086],[-.238,.105,.113],[-.122,.137,.146],[.109,.15,.153],[.241,.144,.147]],2.6,16)
+    shell(arm,steel,[[-.237,.107,.115],[-.212,.116,.126]],1.57,16)
+    shell(arm,trim,[[-.144,.135,.143],[-.087,.142,.151]],1.77,16)
+    shell(arm,light,[[-.109,.14,.15],[-.073,.144,.153]],.57,12)
+    shell(arm,trim,[[.046,.15,.156],[.088,.151,.157]],1.21,14)
+    for(let j=0;j<4;j++)stripe(arm,steel,sign*(.011+.022*j),.071,-.152+.007*j,.012,.029,.012,sign*.27)
+    // Segmented pauldron and visor latches catch the side lights.
+    stripe(arm,trim,sign*.067,-.056,-.128,.085,.15,.041,-sign*.18)
+    stripe(arm,steel,sign*.069,-.045,-.149,.05,.114,.012,-sign*.18)
+    stripe(arm,rubber,sign*.069,-.038,-.156,.033,.077,.011,-sign*.18)
+    stripe(helmet,rubber,sign*.181,-.122,-.235,.054,.049,.058,sign*.27)
+    stripe(helmet,steel,sign*.18,-.124,-.267,.037,.014,.012,sign*.27)
+    stripe(helmet,trim,sign*.094,.136,-.183,.048,.04,.055,sign*.29,.73)
+    stripe(helmet,light,sign*.093,.134,-.212,.022,.008,.012,sign*.29,.73)
+    stripe(torso,steel,sign*.203,.563,-.132,.042,.017,.044)
     shell(forearm,trim,[[.202,.105,.102],[.36,.111,.107],[.525,.101,.096],[.683,.081,.085]],1.84,10)
     shell(thigh,trim,[[.684,.121,.125],[.774,.114,.115],[.795,.109,.115]],PI,10)
     shell(shin,trim,[[.069,.113,.132],[.177,.11,.13],[.243,.108,.124]],1.372,10)
@@ -153,20 +248,19 @@ export function performer(){
         part(joint,m,new T.CylinderGeometry(r,r,.012,10).rotateZ(PI/2).scale(1,joint===boot?1:2.24,1).translate(-sign*(x+offset),y,0))
     }
   }
-  const skeleton=new T.Skeleton(bones)
-  for(const [mat,b] of batches){
-    const geometry=new T.BufferGeometry()
-    geometry.setAttribute('position',new T.Float32BufferAttribute(b.p,3))
-    geometry.setAttribute('normal',new T.Float32BufferAttribute(b.n,3))
-    geometry.setAttribute('color',new T.Float32BufferAttribute(b.c,3))
-    geometry.setAttribute('skinIndex',new T.Uint8BufferAttribute(b.bone,4))
-    geometry.setAttribute('skinWeight',new T.Float32BufferAttribute(b.weights,4))
-    geometry.setIndex(b.ids)
-    const mesh=new T.SkinnedMesh(geometry,mat)
-    mesh.bind(skeleton)
-    mesh.frustumCulled=false
-    group.add(mesh)
+  skin=new T.BufferGeometry()
+  skin.setAttribute('position',new T.Float32BufferAttribute(b.p,3))
+  skin.setAttribute('normal',new T.Float32BufferAttribute(b.n,3))
+  skin.setAttribute('pigment',new T.Float32BufferAttribute(b.c,4))
+  skin.setAttribute('joint',new T.Uint8BufferAttribute(b.bone,1))
+  skin.setIndex(b.ids)
   }
+  const material=armorSurface(bones.map(o=>o.matrix),paint,pulse)
+  const mesh=new T.Mesh(skin,material)
+  // The vertex palette moves the rider beyond the mesh's bind-pose bounds.
+  // Dynamic bounding spheres keep out-of-frame actors out of close-up draws.
+  mesh.boundingSphere=new T.Sphere(new V(),1.57)
+  group.add(mesh)
 
   const axis=new V(),bend=new V(),mid=new V(),delta=new V(),target=new V(),joint=new V(),pole=new V()
   function segment(b,a,c){
@@ -222,12 +316,17 @@ export function performer(){
     return out
   }
   const angle=new V(),ref=new V()
-  function pose(seconds,color,side){
-    const t=Math.max(0,seconds),fade=(a,b)=>smoothstep(t,a,b)
-    neon.color.set(color)
+  let t=0
+  const fade=(a,b)=>smoothstep(t,a,b)
+  function pose(seconds,color,side,style=0){
+    t=Math.max(0,seconds)
+    paint.set(color)
+    pulse.value=fade(1.71,2.11)
+    const glance=Math.sin(PI*fade(.51,1.593))*style
+    const breath=Math.sin(t*4.19+style*2.36)
     // Decelerate into a split stance, rolling the heel at each footfall.
     const stride=t<1.7?t*3.1-Math.max(0,t-1.32)**2*(.27/.38**2):5
-    const phase=PI*stride,walk=1-fade(1.29,1.712),inhale=Math.sin(4.19*t)
+    const phase=PI*stride,walk=1-fade(1.29,1.712),inhale=breath
     const zipIn=fade(1.37,1.695),pull=fade(1.665,2.123),release=fade(2.118,2.455)
     const lean=fade(2.176,3.225),ride=fade(2.55,3.31),mount=fade(2.115,2.29)
     const arc=Math.sin(PI*fade(2.56,3.33))
@@ -236,17 +335,18 @@ export function performer(){
       lerp(3.8,.39,stride/5))
     sample(ref,t,hips);ref.x*=side
     root.lerp(ref,mount)
+    mesh.boundingSphere.center.copy(root)
     sample(angle,t,bendKeys)
     torso.position.copy(root)
     torso.position.y+=.006*inhale
     torso.rotation.set(angle.x+.016*Math.cos(phase*2)*walk-.033*zipIn*(1-pull),
-      side*(angle.y-.145*Math.cos(phase-.27)*walk+.116*zipIn*(1-pull)),
+      side*(angle.y-.127*Math.cos(phase-.27)*walk+.086*glance+.116*zipIn*(1-pull)),
       side*(angle.z+.035*Math.sin(phase)*walk+.027*pull*(1-release)),'YXZ')
     pelvis.rotation.set(0,side*(.125*Math.cos(phase)*walk+.203*arc),side*.067*arc)
-    local(helmet.position,0,.937,-.021)
+    local(helmet.position,0,.881,-.056)
     helmet.position.y+=.013*lean-.009*Math.cos(2*phase-.36)*walk
     helmet.rotation.set(-.008-.208*zipIn*(1-pull)-.168*arc+.059*ride,
-      side*(.068*Math.sin(phase*.52)*walk+.49*Math.sin(PI*fade(1.97,3.21))),
+      side*(.07*Math.sin(phase*.52)*walk-.513*glance+.18*zipIn*(1-pull)+.49*Math.sin(PI*fade(1.97,3.21))),
       side*(.018*Math.sin(phase)*walk-.083*arc),'YXZ')
     const glowY=.153+.447*pull
     local(zip.position,0,.148,-.181)
@@ -255,7 +355,8 @@ export function performer(){
     zip.scale.y=.001+.446*pull
     local(slider.position,0,glowY,-.189-glowY*.078)
     slider.quaternion.copy(torso.quaternion)
-    for(const {sign,thigh,shin,boot,arm,forearm,hand} of limbs){
+    for(let i=0;i<2;i++){
+      const {sign,thigh,shin,boot,arm,forearm,hand}=limbs[i]
       const outside=sign===side
       const offset=outside?0:1,step=2*Math.floor((stride-offset)/2)+offset
       const f=clamp(stride-step,0,1),swing=Math.sin(PI*f),q=smoothstep(f,0,1)

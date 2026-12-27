@@ -33,7 +33,9 @@ Swipe across the lobby bike to rotate it. Drag up or down to adjust elevation. T
 
 Use both thumbs together. Your left thumb controls how tightly you turn. The right controls your firing direction. Drag up to shoot ahead in chase view, down to shoot behind. In tactical view, up aims north. **Swipe anywhere** in Settings enables classic swipe controls. Drag the fire button for free aim in either setting. The boost meter is at the lower left. You can hide rider names to keep the horizon clear.
 
-**Graphics** starts in Auto, which adjusts resolution as you ride. Try Performance for a lower graphics load or Detail for a sharper picture. The in-game menu shows measured frame rate, connection details and the client build number. The Home Screen version requests a standalone landscape window. Your profile is local, so switching browser contexts may start a separate profile.
+**Graphics** starts in Auto, which adjusts resolution as you ride. Try Performance for a lower graphics load or Detail for a sharper picture. The in-game menu shows the measured frame rate, frame interval at the 95th percentile, render size, connection details and build number.
+
+For a device check, use [the local performance overlay](https://bikerlite.com/?perf=1). During play, FPS measures rendered frames per second, P95 measures the time between frames below which 95% of samples fall, and RTT is the connection round trip in milliseconds. These readings stay on the device. To compare graphics settings, try the same map in Practice and online. The Home Screen version requests a standalone landscape window. Your profile is local, so switching browser contexts may start a separate profile.
 
 The arena continues while the menu is open. Practice runs the simulation locally with bots after the page loads. The 3D renderer uses WebGL with adaptive resolution. A 2D view takes over if WebGL is unavailable.
 
@@ -108,6 +110,8 @@ npm run load -- 24 12 hardpoint
 ```
 
 The simulation in `src/sim.js` resolves simultaneous moves before committing positions, checks both cells of a boosted move, and tracks owned cells so it can erase a wall without scanning the map. `src/arena.js` sends a shared journal of changes. `src/net.js` predicts curved travel and reconciles independently acknowledged steering, aiming and quick turns. The renderer builds the bikes, light walls and scenery procedurally.
+
+The showroom, walkout and race share a single WebGL context. The renderer switches geometry budgets when the camera moves from a close-up to a race and batches the shot, crash and exhaust effects. In Auto, seven consecutive frame gaps above 27 ms trigger an early resolution drop. Raising it again requires seven healthy sample windows. The chase camera predicts one frame of motion, damps small corrections and resets on respawn. Local shot feedback starts on input. The arena determines actual impacts, trail erasure and knockouts.
 
 ## Cloudflare
 

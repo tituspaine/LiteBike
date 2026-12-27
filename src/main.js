@@ -27,6 +27,8 @@ let display,game,social,f,notifier,bannerTimer,prevTime=0,lastStatus=0,rankKey='
 function notify(s){$('notice').hidden=false;$('notice').textContent=s;clearTimeout(notifier);notifier=setTimeout(()=>$('notice').hidden=true,3800)}
 const account=vault(notify)
 const pace=new Pacing()
+let lastTrigger=-10
+const telemetry=new URLSearchParams(location.search).get('perf')==='1'
 const results=makeResults({teamNames,motor})
 const intro=pregameUI({teamNames,bikes,motor})
 let arenaMap=-1
@@ -61,7 +63,9 @@ function stats(){
   if(f?.online)bits.push(f.me.alias,f.humans+' ONLINE',f.ping?f.ping+' MS':'LIVE')
   else bits.push(game.status.toUpperCase())
   if(pace.fps)bits.push(pace.fps+' FPS')
-  bits.push(display.renderer?'3D':'2D')
+  if(pace.p95)bits.push('P95 '+pace.p95+' MS')
+  const screen=display.renderer?.domElement
+  bits.push(screen?screen.width+' × '+screen.height:'2D')
   put('sessionStats',bits.join('  ·  '))
 }
 const rand=()=>['Vector','Delta','Zeno','Nightwave','Ion','Jet','Strix','Flux','Comet','Axis'][Math.floor(Math.random()*10)]+'-'+Math.floor(100+Math.random()*900)
@@ -200,6 +204,7 @@ function go(offline,options={}){
 function startGame(offline,options){
   if(game||!display)return
   closeStudio();display.inLobby?.(false);clearTouch();arenaMap=-1;pace.reset();explicitOffline=offline;setName();motor.start();lastStatus=0;lastM=null;rankKey='';monitor=0
+  $('telemetry').hidden=true
   $('notice').hidden=true;doc.activeElement?.blur()
   game=new Game({...options,side:profile.warSide||0,name:profile.name,color:profile.color,model:profile.model,kit:profile.kit,weapon:profile.weapon||0,tuning:profile.tuning||0,mode,offline})
   social=new Social({profile,save:account.save,notify});social.attach(game)
@@ -211,7 +216,7 @@ function startGame(offline,options){
   $('quick').hidden=offline
   $('hud').classList.remove('down')
   $('lives').textContent='';$('count').textContent=''
-  lastImpact='';lastBeat=0
+  lastImpact='';lastBeat=0;lastTrigger=-10
   doc.body.classList.add('playing');$('hud').hidden=false
   $('match').textContent='';$('connection').textContent=offline?'PRACTICE':'CONNECTING';$('leaders').hidden=true
   $('kos').textContent='0';$('rank').textContent='—';$('clock').textContent='3:00'
@@ -238,9 +243,15 @@ function drawMap(){
     map.beginPath();map.moveTo(b.x*k,b.z*k);map.lineTo(b.x2*k,b.z2*k);map.stroke()
     map.lineWidth=2.8
   }
+  // A full curve can span hundreds of segments. Submit one path per color.
+  const paths=[]
   for(const l of f.trails){
-    map.strokeStyle=COLORS[l.color];map.globalAlpha=l.id===m.id?.99:.6
-    map.beginPath();map.moveTo(l.x*k,l.z*k);map.lineTo(l.x2*k,l.z2*k);map.stroke()
+    const path=paths[l.color]??=new Path2D()
+    path.moveTo(l.x*k,l.z*k);path.lineTo(l.x2*k,l.z2*k)
+  }
+  for(let i=0;i<paths.length;i++)if(paths[i]){
+    map.strokeStyle=COLORS[i];map.globalAlpha=i===m.color?.99:.64
+    map.stroke(paths[i])
   }
   map.globalAlpha=1
   if(f.objective){
@@ -296,6 +307,7 @@ function update(dt,t){
   let rewarded=false
   for(const e of f.events){
     if(e.type==='shot'){
+      if(e.id===m.id&&t-lastTrigger<.38)continue
       const x=e.rays[0][0]-m.x,z=e.rays[0][1]-m.z,d=Math.hypot(x,z)
       if(e.id===m.id||e.rays.some(ray=>ray[4]===m.id)||d<45){
         const yaw=display.tactical||!display.bike?0:m.dir*Math.PI/2
@@ -344,6 +356,10 @@ function update(dt,t){
   fillMeter($('lifePips').firstElementChild,m.lives/4)
   put('kos',m.kos);put('rank',m.kos||m.deaths||f.players.some(p=>p.kos||p.deaths)?'#'+m.rank:'—')
   put('connection',f.online?m.alias+'  ·  '+f.humans+' ONLINE  ·  '+(f.ping||'—')+' MS':f.status.toUpperCase())
+  if(telemetry&&pace.fps){
+    $('telemetry').hidden=false
+    put('telemetry',pace.fps+' FPS   /   '+pace.p95+' MS P95   /   '+(f.ping||'—')+' MS RTT')
+  }
   if(modal.open)stats()
   $('hud').classList.toggle('teamPlay',!!f.objective)
   if(!f.objective)put('roundLabel','R'+(f.round||1)+'   /   FIRST TO '+SOLO_TARGET+' KO  ·  '+(m.roundWins||0)+' WON')
@@ -369,11 +385,22 @@ function update(dt,t){
     }
   }
 }
+// Play local feedback as soon as a valid shot goes out. Only the received
+// rays drive impacts, hit markers and scoring.
+function rideInput(kind,value){
+  if(!game?.input(kind,value))return false
+  if((kind==='fire'||kind==='aim')&&f?.me){
+    lastTrigger=performance.now()*.001
+    display.trigger?.(f.me,kind==='aim'?value:f.me.dir,lastTrigger)
+    motor.fx(gun(f.me.weapon).name.toLowerCase())
+  }
+  return true
+}
 function act(a){
   if(!game||doc.querySelector('dialog[open]')||!f?.me||f.me.dead||f.result||f.pregame)return
   $('pings').hidden=true
   if(a==='boost'&&f.me.charge<1)return
-  if(!game.input(a)||a==='fire'||a==='block')return
+  if(!rideInput(a)||a==='fire'||a==='block')return
   motor.fx(a)
   if(a!=='boost'){
     $(a).classList.add('held');setTimeout(()=>$(a).classList.remove('held'),100)
@@ -569,7 +596,7 @@ function controls(){
   riding=bindRiding($('scene'),$('fire'),{
     enabled:()=>!!game&&!!f?.me&&!f.me.dead&&!f.pregame&&!f.result&&!doc.querySelector('dialog[open]'),
     act,swipeAnywhere:()=>profile.swipe,
-    input:(kind,value)=>game?.input(kind,value),
+    input:rideInput,
     aimAt:(x,y,d)=>display.aimAt?.(f.me,x,y,d)??(d??Math.atan2(x-innerWidth/2,innerHeight/2-y)*2/Math.PI),
     stick:(id,x,y,dx,dy)=>{
       const ring=$(id)
@@ -605,29 +632,33 @@ function controls(){
   doc.addEventListener('visibilitychange',()=>{motor.level();clearTouch();pace.reset()})
   window.addEventListener('pagehide',()=>{chat.close();partyUI.close();if(game)leave()})
 }
+// Feed both walkouts and riding to the governor. Static ballots and
+// result panels are intentionally slower, so leave them out of the sample.
+function paceDisplay(ms){
+  const scale=pace.frame(ms,display.limit||1,display.ceiling||1)
+  if(display.renderer&&display.quality==='Auto'&&display.limit!==scale){
+    display.limit=scale;display.resize()
+  }
+}
 let lastPaint=0
 function loop(ms){
   requestAnimationFrame(loop)
-  if(doc.hidden||(results.active||intro.active)&&ms-lastPaint<28)return
+  if(doc.hidden||(results.active||f?.pregame?.phase==='vote')&&ms-lastPaint<28)return
   if(!game){
     const table=display.table
-    const interval=table?.points.size?14:table?.spin||Math.abs(table?.speed)>.008?30:90
+    const interval=table?.points.size||table?.spin||Math.abs(table?.speed)>.008?15:90
     if(!table?.changed&&ms-lastPaint<interval)return
   }
   const dt=Math.min((ms-prevTime)*.001,.1),t=ms*.001
   if(game)riding.update(ms)
   prevTime=lastPaint=ms;f=game?.frame(ms)
   if(f?.me){
+    if(f.pregame&&f.pregame.phase!=='vote'&&intro.active)paceDisplay(ms)
     f.aim=riding.sight==='forward'?f.me.dir:riding.sight
     update(dt,t)
   }
-  if(game&&f?.me&&(f.result||f.pregame))return
-  if(game&&f?.me){
-    const scale=pace.frame(ms,display.limit||1,display.ceiling||1)
-    if(display.renderer&&display.quality==='Auto'&&display.limit!==scale){
-      display.limit=scale;display.resize()
-    }
-  }
+  if(game&&(!f?.me||f.result||f.pregame))return
+  if(game&&f?.me)paceDisplay(ms)
   display.draw(f,dt,t)
 }
 async function init(){

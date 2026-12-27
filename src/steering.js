@@ -49,7 +49,7 @@ export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,in
   let drive,gun,sent=0,lastAt=-Infinity,sight=null
   function send(value,now){
     const n=Math.round(value*20)/20
-    if(n===sent||n!==0&&sent!==0&&now-lastAt<68)return
+    if(n===sent||n!==0&&sent!==0&&now-lastAt<43)return
     if(input('steer',n)){sent=n;lastAt=now}
   }
   function update(now=clock()){
@@ -93,10 +93,14 @@ export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,in
     p.x=e.clientX;p.y=e.clientY
     const x=p.x-p.startX,y=p.y-p.startY,d=Math.hypot(x,y)
     if(p.mouse)return
-    if(!p.moved&&d<8)return
+    if(!p.moved&&d<(p===drive?5:7))return
     p.moved=true
     if(p===drive){
-      p.rate=Math.sign(x)*Math.min(1,Math.max(0,(Math.abs(x)-4)/42))
+      // A fine center range for tracing a curve and a fast outer edge
+      // for evasive turns. Allow the neutral point to follow a long drag.
+      if(Math.abs(x)>60)p.startX=p.x-60*Math.sign(x)
+      const travel=Math.min(1,Math.max(0,(Math.abs(x)-2.5)/42))
+      p.rate=Math.sign(x)*travel*(.62+.38*travel)
       stick('steering',p.startX,p.startY,p.rate*39,0)
     }else{
       p.active=true
