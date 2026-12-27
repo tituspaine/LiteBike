@@ -276,7 +276,8 @@ export function spaceHUD({motor,profile,award,save,exit,choose}){
       hide($('swapKey'),only)
       hide($('aimHint'),profile.noTips||!live||m.dead)
       if(live&&!m.dead){
-        $('aimHint').textContent=navigator.maxTouchPoints?(profile.leftHand?'MOVE RIGHT':'MOVE LEFT')+'   /   DRAG TO AIM   /   TAP TO FIRE':race?'A D TO STEER   /   SHIFT BOOST   /   E AT DOCK':'WASD TO MOVE   /   L FOR MOUSE LOOK   /   C TO AIM'
+        const touchHint=m.bike?'STEER   /   HOLD TO BOOST   /   TAP TO FIRE':(profile.leftHand?'MOVE RIGHT':'MOVE LEFT')+'   /   DRAG TO AIM   /   TAP TO FIRE'
+        $('aimHint').textContent=navigator.maxTouchPoints?touchHint:race?'A D TO STEER   /   SHIFT BOOST   /   E AT DOCK':'WASD TO MOVE   /   L FOR MOUSE LOOK   /   C TO AIM'
         recent=t+3.2
       }
       if(ending){
@@ -330,6 +331,7 @@ export function spaceHUD({motor,profile,award,save,exit,choose}){
     hide($('scopeKey'),!!m.bike)
     hide($('rideBoost'),!m.bike)
     if(race){
+      $('spaceStick').classList.toggle('surging',m.boost>0)
       const c=race.core
       put('mission',(race.ot?'OT   /   ':'')+goal.label.toUpperCase()+'   ·   '+Math.round(Math.hypot(m.x-goal.x,m.z-goal.z))+' M')
       const state=c.id===m.id?'YOUR CORE':!c.id?'LOOSE CORE':c.team===team?'ALLY CORE':'ENEMY CORE'

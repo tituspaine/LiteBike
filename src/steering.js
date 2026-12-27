@@ -1,4 +1,5 @@
 import {bearing,wrap} from "./heading.js"
+import {startHold} from './boost-hold.js'
 
 // Touch the wings for a zero-wait turn. Starting a gesture in the middle
 // reserves it for swiping, so a boost never makes a second steering input.
@@ -43,13 +44,13 @@ export function bindSteering(surface,{enabled,swipeAnywhere,act,closePings,width
 
 // Each thumb owns its pointer until release, including a drag across the
 // midline. Start on a printed pad or place a floating stick anywhere else.
-export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,input,aimAt,stick,
+export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,input,aimAt,stick,boostReady,
   reverse=()=>false,pads=()=>null,pick=()=>null,analog=()=>false,sensitivity=()=>1,width=()=>innerWidth,clock=()=>performance.now(),timers=globalThis}){
   const gestures={}
   const clearGestures=bindSteering(gestures,{enabled:()=>true,swipeAnywhere:()=>true,act,closePings:()=>false,width})
   const held=new Set()
   let drive,gun,lastKind='steer',lastValue=0,lastAt=-Infinity,sight=null
-  // A held trigger must still be sampled if the browser skips paints.
+  // Sample both held controls even if the browser skips paints.
   // Run only during a hold. The regular frame path wins when it is fresh,
   // and Game.input still enforces cooldowns and pending acknowledgements.
   let timer=null,lastSample=-Infinity
@@ -57,7 +58,7 @@ export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,in
     if(timer!==null)timers.clearInterval(timer)
     timer=null
   }
-  function watchTrigger(){
+  function watchHold(){
     if(timer!==null)return
     timer=timers.setInterval(()=>{
       const now=clock()
@@ -97,7 +98,7 @@ export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,in
       return
     }
     lastSample=now
-    if(gun||held.has('KeyE'))watchTrigger()
+    if(gun||held.has('KeyE')||drive&&boostReady&&!drive.boosted)watchHold()
     else releaseTimer()
     const keys=Number(held.has('KeyD'))-Number(held.has('KeyA'))
     if(!keys&&drive&&analog()){
@@ -112,9 +113,16 @@ export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,in
       const value=Math.round(wrap(drive.north+drive.angle)*500)%2000/500
       send('heading',value,now)
     }else send('steer',keys,now)
+    if(boostReady)startHold(drive,now,boostReady,boost)
     sight=null
     if(gun)shoot(gun,now)
     else if(held.has('KeyE')){sight='forward';input('fire')}
+  }
+  function boost(){return input('boostStart')}
+  function releaseDrive(){
+    const p=drive
+    drive=null
+    if(p?.boosted)input('boostStop')
   }
   function down(e,button=false){
     if(e.button>0||!enabled()||closePings())return
@@ -166,7 +174,7 @@ export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,in
     const left=p===drive
     if(left){
       if(up&&analog()&&!p.moved&&!p.onBase&&clock()-p.at<260)input('aim',aimAt(p.x,p.y))
-      drive=null
+      releaseDrive()
     }
     else{
       if(up&&!p.active){
@@ -179,7 +187,7 @@ export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,in
     update()
   }
   function clear(){
-    releaseTimer();clearGestures();held.clear();drive=gun=sight=null
+    releaseTimer();clearGestures();held.clear();releaseDrive();gun=sight=null
     if(lastKind!=='steer'||lastValue)input('steer',0)
     lastKind='steer';lastValue=0;lastAt=-Infinity
     stick('steering');stick('aiming')

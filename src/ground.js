@@ -273,7 +273,7 @@ function highPatrol(w,p){
   }
   return route[0]
 }
-const controls=/^I([1-9]\d{0,5}),(-?\d{1,3}),(-?\d{1,3}),(\d{1,4}),([012]),([01])(?:,([01])(?:,(-?\d{1,3})(?:,([0-8]|1\d|2[01]))?)?)?$/
+const controls=/^I([1-9]\d{0,5}),(-?\d{1,3}),(-?\d{1,3}),(\d{1,4}),([012]),([01])(?:,([01])(?:,(-?\d{1,3})(?:,([0-8]|1\d|2[0-3]))?)?)?$/
 export class Ground {
   constructor(mode,opts={}){
     this.mode=isGround(mode)?mode:'outpost'
@@ -405,16 +405,17 @@ export class Ground {
     const m=controls.exec(str)
     if(!m)return false
     const [,seq,x,z,yaw,fire,load,swap,pitch,action]=m.map(v=>Number(v??0))
-    if((action>0&&action<=2&&!this.relay)||Math.abs(x)>100||Math.abs(z)>100||yaw>=4000||Math.abs(pitch)>900)return false
+    const rideAction=action===1||action===2||action===22||action===23
+    if((rideAction&&!this.relay)||Math.abs(x)>100||Math.abs(z)>100||yaw>=4000||Math.abs(pitch)>900)return false
     if(p.ack&&((seq-p.ack+999999)%999999>499999||seq===p.ack))return true
     p.ack=seq
     if(this.phase!=='live')return true
-    if(action>=10){
+    if(action>=10&&action<=21){
       if(!p.hp)respawnKit(p,this.mode,action)
       return true
     }
     if(!p.hp)return true
-    if(action===1||action===2)this.relay.action(this,p,action)
+    if(rideAction)this.relay.action(this,p,action)
     if(p.transferAt)return true
     if(!p.bike){
       if(action===3)p.jump=true
@@ -425,7 +426,7 @@ export class Ground {
     p.mx=x/100;p.mz=z/100;p.aim=yaw/1000;p.pitch=pitch/1000
     if(!p.bike)p.dir=p.aim
     p.lastInput=this.tick
-    if(action>=6){
+    if(action>=6&&action<=8){
       this.ordnance.launch(this,p,action)
       return true
     }

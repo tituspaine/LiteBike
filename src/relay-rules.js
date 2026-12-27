@@ -2,6 +2,7 @@
 // travelled. Server and client use the same speed and turn response.
 import {bearing,wrap,dx,dz} from './heading.js'
 const HZ=30, SHIFT=15, MAX_SEGMENTS=240
+export const RELAY_BOOST=48,RELAY_RECHARGE=174
 const docks=[],stations=[]
 for(const team of [1,2]){
   const side=team===1?-1:1
@@ -80,7 +81,7 @@ export class RelayRules {
   }
   spawn(w,p){
     Object.assign(p,{bike:true,park:null,path:[],aim:p.dir,transferAt:0,fadeAt:0,
-      boostAt:0,boostUntil:0,breach:0,role:'carrier',startRide:0})
+      boostAt:0,boostUntil:0,holdActive:false,breach:0,role:'carrier',startRide:0})
     addPoint(p)
   }
   exposedLane(w,team,x,z){
@@ -159,12 +160,16 @@ export class RelayRules {
     if(p.transferAt||!p.hp)return
     if(key===1&&canSwap(p)){
       p.transferAt=w.tick+SHIFT
-      p.held=p.tap=false;p.boostUntil=0
+      p.held=p.tap=p.holdActive=false;p.boostUntil=0
       p.jump=p.sprint=p.slidePressed=false;p.sprintUntil=0
     }
-    if(key===2&&p.bike&&p.boostAt<=w.tick){
-      p.boostUntil=w.tick+48
-      p.boostAt=w.tick+174
+    if(key===23&&p.holdActive){
+      p.boostUntil=0;p.holdActive=false
+    }
+    if((key===2||key===22)&&p.bike&&p.boostAt<=w.tick){
+      p.holdActive=key===22
+      p.boostUntil=w.tick+RELAY_BOOST
+      p.boostAt=w.tick+RELAY_RECHARGE
     }
   }
   shift(w,p){
@@ -192,10 +197,12 @@ export class RelayRules {
     protect(w,p,18)
   }
   travel(w,p,move){
+    if(p.boostUntil<=w.tick)p.holdActive=false
     if(p.transferAt){this.shift(w,p);return}
     rideMotion(p,p.mx,p.mz,w.tick<p.boostUntil,1/HZ,move,w.map,w.broken)
   }
   release(w,p,killer){
+    p.boostUntil=0;p.holdActive=false
     if(p.path?.length)p.fadeAt=w.tick+15
     p.park=null
     p.transferAt=0

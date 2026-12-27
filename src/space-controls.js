@@ -2,6 +2,7 @@ import {obscured} from './ordnance.js'
 import {bearing,wrap,dx,dz} from './heading.js'
 import {sightBlocked,guns} from './ground.js'
 import {hasTerrain} from './terrain.js'
+import {startHold} from './boost-hold.js'
 const half=Math.PI/2,clamp=(n,a,b)=>Math.max(a,Math.min(b,n))
 
 // Only choose silhouettes visible from the eye. A blind shot at a panel
@@ -73,15 +74,16 @@ export function footControls(game,profile,frame,camera,enabled,preview){
       preview?.(m.weapon,now*.001)
     }
     lastPress=fire===1
-    game.groundInput(fire,load,swap,aux||(v.sprint?4:0))
+    return game.groundInput(fire,load,swap,aux||(v.sprint?4:0))
   }
   function active(){return enabled()&&frame()?.phase==='live'&&!pose()?.dead&&!pose()?.transfer}
   function clear(){
+    const stop=drive?.boosted
     assist=false;held.clear();drive=look=trigger=null;stickX=stickY=0;auto=v.zoom=false
     $('spaceStick').hidden=true
     $('scopeKey').setAttribute('aria-pressed','false')
     $('shootKey').classList.remove('held')
-    if(!game.closed&&game.view.id)send(false,0,0,true)
+    if(!game.closed&&game.view.id)send(false,0,0,true,stop?23:0)
   }
   let assist=false
   function autoAds(start){
@@ -161,7 +163,7 @@ export function footControls(game,profile,frame,camera,enabled,preview){
     e.preventDefault()
     try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}
     const x=e.clientX,y=e.clientY
-    const p={id:e.pointerId,x,y,ox:x,oy:y,time:performance.now(),mouse}
+    const p={id:e.pointerId,x,y,ox:x,oy:y,at:performance.now(),mouse}
     const pad=$('spaceBase').getBoundingClientRect()
     const cx=pad.x+pad.width/2,cy=pad.y+pad.height/2
     const onPad=!mouse&&!button&&Math.hypot(x-cx,y-cy)<=pad.width*.62
@@ -171,10 +173,15 @@ export function footControls(game,profile,frame,camera,enabled,preview){
     if(onPad&&!drive){
       drive=p;p.x=cx;p.y=cy;place(p,e);return
     }
-    if(look)return
-    look=p
+    const steer=pose()?.bike&&!mouse&&!drive&&((x<innerWidth*.5)!==!!profile.leftHand)
+    if(look&&!steer)return
     const oldDir=v.dir,oldPitch=v.pitch
     const target=aim(x,y)
+    if(steer&&(!target||look)){
+      v.dir=oldDir;v.pitch=oldPitch
+      drive=p;p.floating=true;place(p,e);return
+    }
+    look=p
     if(mouse||target){
       p.fired=auto=true;autoAds(true)
       send(false,0,0,true)
@@ -186,7 +193,10 @@ export function footControls(game,profile,frame,camera,enabled,preview){
   function move(e){
     if(!active())return
     if(document.pointerLockElement===surface){rotate(e.movementX,e.movementY,true);return}
-    if(drive?.id===e.pointerId){place(drive,e);return}
+    if(drive?.id===e.pointerId){
+      if(Math.hypot(e.clientX-drive.ox,e.clientY-drive.oy)>=4)drive.drag=true
+      place(drive,e);return
+    }
     const p=look?.id===e.pointerId?look:trigger?.id===e.pointerId?trigger:null
     if(!p)return
     if(!p.drag&&Math.hypot(e.clientX-p.ox,e.clientY-p.oy)<5)return
@@ -200,7 +210,14 @@ export function footControls(game,profile,frame,camera,enabled,preview){
     p.x=e.clientX;p.y=e.clientY
   }
   function end(e){
-    if(drive?.id===e.pointerId){drive=null;stickX=stickY=0;$('spaceStick').hidden=true}
+    if(drive?.id===e.pointerId){
+      const p=drive
+      drive=null;stickX=stickY=0;$('spaceStick').hidden=true
+      if(p.boosted){send(false,0,0,true,23);return}
+      if(p.floating&&!p.drag&&!trigger&&!look&&e.type==='pointerup'&&active()&&performance.now()-p.at<260){
+        aim(e.clientX,e.clientY);send(true,0,0,true);return
+      }
+    }
     else if(trigger?.id===e.pointerId){trigger=null;if(!auto)autoAds(false);$('shootKey').classList.remove('held')}
     else if(look?.id===e.pointerId){
       const p=look;look=null;auto=false;if(!trigger)autoAds(false)
@@ -245,6 +262,8 @@ export function footControls(game,profile,frame,camera,enabled,preview){
     else if(e.code==='KeyL')$('lockKey').click()
   })
   let mounted
+  function ready(){return !pose().boostIn&&!pose().boost}
+  function boost(){return send(false,0,0,true,22)}
   function update(){
     if(epoch!==game.view.epoch||mounted!==pose()?.bike){
       mounted=pose()?.bike
@@ -256,10 +275,11 @@ export function footControls(game,profile,frame,camera,enabled,preview){
       return
     }
     frozen=false
-    if(look&&!look.walk&&!look.drag&&!look.fired&&performance.now()-look.time>140){
+    if(look&&!look.walk&&!look.drag&&!look.fired&&performance.now()-look.at>140){
       aim(look.x,look.y)
       look.fired=auto=true;autoAds(true)
     }
+    if(mounted&&startHold(drive,performance.now(),ready,boost))return
     send()
   }
   const timer=setInterval(update,64)

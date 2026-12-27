@@ -261,7 +261,8 @@ function go(offline,options={}){
 }
 function setSticks(){
   $('hud').classList.toggle('dual',navigator.maxTouchPoints>0&&profile.touchScheme!=='swipe')
-  $('riderHint').textContent=profile.leftHand?'STEER ON THE RIGHT   /   TAP TO FIRE':profile.touchScheme==='swipe'?'SWIPE LEFT SIDE TO TURN   ·   AIM ON THE RIGHT':'LEFT STICK TO STEER   /   TAP A RIDER TO FIRE'
+  const side=profile.leftHand?'RIGHT':'LEFT'
+  $('riderHint').textContent=profile.touchScheme==='swipe'?'SWIPE ON THE '+side+' TO TURN   /   SWIPE UP TO BOOST':side+' STICK TO STEER   /   HOLD TO BOOST   /   TAP TO FIRE'
 }
 function startGame(offline,options){
   if(game||!display)return
@@ -461,6 +462,7 @@ function update(dt,t){
   $('clock').style.color=s<=10?'#ff8173':''
   put('alert',m.shield>0?'SHIELD · '+m.shield.toFixed(1)+'s':m.streak>=2?m.streak+' KO STREAK':'')
   $('boost').classList.toggle('ready',m.charge>=1)
+  $('steering').classList.toggle('surging',m.boost>0)
   fillMeter($('charge'),m.charge)
   put('boostLabel',m.boost>0?'SURGE':m.charge<1?Math.ceil(tune(mode,m.model).recharge*(1-m.charge))+'s':'BOOST')
   const key=f.leaderboard.map(p=>p.id+'-'+p.kos+'-'+p.rating+'-'+p.lives).join()
@@ -478,6 +480,7 @@ function update(dt,t){
 // rays drive impacts, hit markers and scoring.
 function rideInput(kind,value,slot){
   if(!game?.input(kind,value,slot))return false
+  if(kind==='boostStart')motor.fx('boost')
   if((kind==='fire'||kind==='aim')&&f?.me){
     lastTrigger=performance.now()*.001
     display.trigger?.(f.me,kind==='aim'?value:f.me.dir,lastTrigger)
@@ -642,7 +645,7 @@ function controls(){
     if(display.table)display.table.changed=true
   })
   series=seriesControls({notify,recap:book.recap,getRating:()=>profile.skillRating??1000})
-  layout=controlLayout(profile,account.save,settingsLabels)
+  layout=controlLayout(profile,account.save,()=>{settingsLabels();setSticks()})
   $('relayTab').onclick=()=>{
     if(game||relay())return
     closeStudio();mode=profile.mode='relay';change();online();account.save()
@@ -709,7 +712,8 @@ function controls(){
   }
   guardGestures(doc,$('scene'),$('hud'),()=>!!game&&!doc.querySelector('dialog[open]'))
   riding=bindRiding($('scene'),$('fire'),{
-    enabled:()=>!!game&&game.status!=='reconnecting'&&!game.ground&&!!f?.me&&!f.me.dead&&!f.pregame&&!f.result&&!doc.querySelector('dialog[open]'),
+    enabled:()=>!!game&&!doc.hidden&&game.status!=='reconnecting'&&!game.ground&&!!f?.me&&!f.me.dead&&!f.pregame&&!f.result&&!doc.querySelector('dialog[open]'),
+    boostReady:()=>f.me.charge>=1&&!f.me.boost,
     reverse:()=>!!profile.leftHand,
     analog:()=>profile.touchScheme!=='heading'&&!display.tactical,
     pick:(x,y)=>{

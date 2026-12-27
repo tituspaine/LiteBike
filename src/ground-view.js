@@ -1,6 +1,6 @@
 import {moveGround,moveFoot,eyeHeight,grounded} from './ground.js'
 import {hasTerrain} from './terrain.js'
-import {rideMotion} from './relay-rules.js'
+import {rideMotion,RELAY_BOOST,RELAY_RECHARGE} from './relay-rules.js'
 import {wrap} from './heading.js'
 
 // A short interpolation window hides the distance between packets. The
@@ -12,6 +12,21 @@ export class GroundView {
     this.state={}
     this.stick={x:0,z:0,dir:0,pitch:0,sprint:false}
     this.snapshot=0
+  }
+  predictBoost(action,seq,t){
+    const p=this.rows.get(this.id)
+    if(!p?.bike||p.dead||p.transfer||this.state.phase!=='live')return
+    const held=action===22
+    if(action===23){
+      if(!this.heldBoost)return
+      p.boost=0
+    }else{
+      if(p.boostIn>0)return
+      p.boost=RELAY_BOOST/30
+      p.boostIn=RELAY_RECHARGE/30
+    }
+    this.heldBoost=held
+    this.boostInput={seq,t,boost:p.boost,charge:p.boostIn}
   }
   action(code){
     const p=this.rows.get(this.id)
@@ -45,6 +60,13 @@ export class GroundView {
       const old=this.rows.get(p.id)
       const reset=!old||old.bike!==p.bike||old.dead!==p.dead||this.state.phase!==packet.phase||this.state.map!==packet.map||Math.hypot(old.x-p.x,old.z-p.z)>4
       const row={...p,alias:p.name,tx:p.x,tz:p.z,td:p.dir,y:p.y||0,ty:p.y||0,vy:p.vy||0}
+      if(p.id===this.id){
+        // One receipt can cover several packets, including release while
+        // a turn or shot is in flight. Sequence numbers wrap at 999999.
+        const b=this.boostInput
+        if(reset||p.transfer||!p.bike){this.boostInput=null;this.heldBoost=false}
+        else if(b&&((p.ack-b.seq+999999)%999999<=499999||t-b.t>350))this.boostInput=null
+      }
       if(!reset&&!p.dead){
         row.x=old.x;row.z=old.z;row.dir=old.dir;row.y=old.y||0
         if(this.id===p.id&&!p.bike){
@@ -91,6 +113,16 @@ export class GroundView {
           const v={x:p.tx,z:p.tz,dir:p.td}
           const lag=Math.min(.18,Math.max(0,(t-this.snapshot+(status==='live'?ping*.85:0))/1000))
           if(p.bike){
+            const b=this.boostInput
+            if(b&&t-b.t<=350){
+              const elapsed=Math.max(0,t-b.t)/1000
+              p.boost=Math.max(0,b.boost-elapsed)
+              p.boostIn=Math.max(0,b.charge-elapsed)
+            }else{
+              this.boostInput=null
+              p.boost=this.pose.boost;p.boostIn=this.pose.boostIn
+              if(!p.boost)this.heldBoost=false
+            }
             rideMotion(p,a.x,a.z,p.boost>0,dt,moveGround,s.map,s.broken)
             rideMotion(v,a.x,a.z,p.boost>0,lag,moveGround,s.map,s.broken)
           }else{

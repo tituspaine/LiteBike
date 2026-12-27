@@ -118,11 +118,13 @@ export class Room {
     p.bot=bot;p.reserved=bot;p.nextThink=0
     p.ack=p.focus=p.hunt=0;delete p.skill
     if(w.ground){
+      if(p.holdActive)w.relay.action(w,p,23)
       p.held=p.swap=p.jump=p.slidePressed=p.load=false;p.tap=null
       p.mx=p.mz=p.sprintUntil=0;p.lastInput=-Infinity
     }else{
       w.humans+=bot?-1:1
-      p.queue.length=0;p.steerSeq=p.fireSeq=p.steer=0
+      p.queue.length=0;p.steerSeq=p.fireSeq=p.boostSeq=p.steer=0
+      p.holdIntent=p.holdActive?0:null
       p.heading=p.aim=p.nextAim=null
       w.updateSeat(p)
     }
@@ -230,7 +232,9 @@ export class Room {
     }
     let action,seq
     const tap=/^T([0-9]{1,6}),([0-9]{1,5})$/.exec(data)
-    if(tap && +tap[2]<24000){
+    if(/^U[1-9]\d{0,5},[01]$/.test(data)){
+      action=[9,+data.at(-1)];seq=+data.slice(1,-2)
+    }else if(tap && +tap[2]<24000){
       action=[8,+tap[2]];seq=+tap[1]
     }else if (/^[LRBFP][0-9]{1,6}$/.test(data)) {
       action={L:-1,R:1,B:2,F:3,P:4}[data[0]]
@@ -312,7 +316,7 @@ export class Room {
     }
     if (!flush && (w.changes.events.length || w.changes.clears.length || this.round!==w.round || this.end!==w.roundEnd)) flush=true
     if (!flush) for (const c of this.clients.values()) {
-      if (c.initial || c.sentAck!==c.p.ack || c.sentSteer!==c.p.steerSeq || c.sentFire!==c.p.fireSeq) {flush=true;break}
+      if (c.initial || c.sentAck!==c.p.ack || c.sentSteer!==c.p.steerSeq || c.sentFire!==c.p.fireSeq || c.sentBoost!==c.p.boostSeq) {flush=true;break}
     }
     if (flush) this.broadcast(now)
     if (this.world&&this.clients.size) this.timer=setTimeout(()=>this.run(),Math.max(1,Math.round(this.due-Date.now())))
@@ -335,6 +339,7 @@ export class Room {
         c.sentAck = c.p.ack
         c.sentSteer=c.p.steerSeq
         c.sentFire=c.p.fireSeq
+        c.sentBoost=c.p.boostSeq
       } catch { dropped.push(ws) }
     }
     for (const ws of dropped) this.leave(ws,4000,'Reconnect')

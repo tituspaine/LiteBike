@@ -6,13 +6,13 @@ Choose **Ride** for bikes, **Space War** for first-person combat or **Relay** to
 
 ## Relay
 
-Choose **Practice** or **Host Relay**. A room can play 1v1, 2v2 or 3v3. Ride over the core in the middle and follow the gold arrow. Pull back on the stick to brake at an enemy dock. Tap Dismount, charge the core inside their station, return to the parked bike and ride into either home dock. On a keyboard, use A/D to steer, S to brake, Shift to boost and E at a dock or beside your bike.
+Choose **Practice** or **Host Relay**. A room can play 1v1, 2v2 or 3v3. Ride over the core in the middle and follow the gold arrow. While mounted, hold the steering side to boost as you turn. Pull back on the stick to brake at an enemy dock. Tap Dismount, charge the core inside their station, return to the parked bike and ride into either home dock. On a keyboard, use A/D to steer, S to brake, Shift to boost and E at a dock or beside your bike.
 
 Three deliveries win. At three minutes the trailing team gets 15 seconds of overtime only if it holds the core. A breach assist, interception or delivery earns 20 XP and counts equally in the Relay MVP ranking. Friendly trails can be cleared. Enemy trails kill on contact. The mode is limited to private rooms and practice during playtesting.
 
 ## Starting difficulty
 
-Easy has only novice bots. Your first six-seat solo game with five bots has four novices and one regular. In a new player's 3v3 with five bots, expect three novices and two regulars. More advanced lobbies encounter the original ace pilots. Check the pause menu to see the live mix. Beginner bots take longer to turn and fire, stagger their pursuit and let the spawn shield wear off before engaging. New pilots also get safer respawn choices when cover is available.
+Easy has only novice bots. Your first six-seat solo game with five bots has four novices and one regular. In a new player's 3v3 with five bots, expect three novices and two regulars. More advanced lobbies encounter the original ace pilots. Check the pause menu to see the live mix. Bots steer through bends at the same maximum turn rate as a rider using the stick. Beginner bots take longer to react and fire, stagger their pursuit and let the spawn shield wear off before engaging. New pilots also get safer respawn choices when cover is available.
 
 A local difficulty estimate changes with completed matches and duel performance. Only a four-level preference goes to the room. Automatic selection uses the lower median of player preferences, with current duel rating as a minimum for ranked bot difficulty. Hosts can set the target rank for a private room. This adjusts the AI and never changes human damage or equipment.
 
@@ -61,8 +61,8 @@ Swipe across the lobby bike to rotate it. Drag up or down to adjust elevation. T
 | Action | Phone or tablet | Desktop |
 | --- | --- | --- |
 | Free steering | Ease left or right for a gentle turn, push farther for a tight one and release to go straight | Hold A or D |
-| Turn 90° | Swipe left or right on the left half in Swipes mode | Arrow keys |
-| Boost | Tap the lightning bolt | Space or left Shift |
+| Turn 90° | Swipe left or right on the steering half in Swipes mode | Arrow keys |
+| Boost | Hold the steering stick or tap the lightning bolt | Space or left Shift |
 | Aim and shoot | Tap a rider or name tag on either side, or drag the right stick to fire continuously | Point and hold the mouse button |
 | Forward fire | Hold the center of the right stick | Hold E |
 | Barrier | Tap the wall | R |
@@ -71,6 +71,8 @@ Swipe across the lobby bike to rotate it. Drag up or down to adjust elevation. T
 | Quick chat | Speech bolt | Q |
 | Mute | Speaker | M |
 | Menu | Three bars | Esc |
+
+In Smooth, Heading and mounted Relay, keep a thumb on the stick or an empty spot on the steering half for 0.3 seconds. When charged, the bike boosts through turns. Lift to end it early. The normal recharge applies. Each press gives at most one burst. Tap the bolt for a full burst without holding. Swipes mode keeps its upward swipe.
 
 Both sticks work at the same time. The bike keeps moving. Smooth steering adjusts the turn rate with horizontal thumb travel. For an absolute direction, select Heading in Settings. Tactical view uses north as its fixed axis. Drag the right stick up to shoot ahead in chase view, down to fire behind you or sideways to fire across the track. In tactical view, up aims north. The minimap shows your firing direction. Switch to **Controls · Swipes** in Settings to swipe on the left while keeping free aim on the right.
 

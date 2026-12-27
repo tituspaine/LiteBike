@@ -121,3 +121,17 @@ body.relay{--home-ink:#72f6e0}
  #kitTray{padding:6px 9px}
  #battleHUD #throwables{top:calc(var(--top) + var(--radius) + 21px)}
 }
+
+/* Leave the outer ring visible past the steering thumb at full deflection. */
+#hud.dual #steering.surging,#battleHUD #spaceStick.surging{
+  color:#e3ff8b;border-color:currentColor;
+  box-shadow:0 0 0 2px #121c22c9,0 0 0 4px #c3fa55b3,inset 0 0 18px #c3fa5550
+}
+#hud.dual #steering.surging i,#battleHUD #spaceStick.surging i{
+  background:#d8ff71;border-color:white;box-shadow:0 0 10px #c8ff5870;
+  display:grid;place-items:center
+}
+#hud.dual #steering.surging i:before,#battleHUD #spaceStick.surging i:before{
+  content:"";width:15px;height:22px;border-radius:0;background:#152007;
+  clip-path:polygon(41% 0,97% 0,60% 39%,97% 39%,15% 100%,37% 56%,2% 56%)
+}

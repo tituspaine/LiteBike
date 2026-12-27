@@ -125,11 +125,12 @@ export class View {
       p.blockReady=row[offset+4] || 0
       p.steer=row[offset+7]||0
       p.heading=row[offset+8]??null
+      p.heldBoost=!!row[offset+10]
       if (id===this.id && this.pending.length) {
         // The server can accept steering and shooting while a boost or
         // snap turn waits in its queue. Retire each stream independently.
-        const receipts=[ack,row[offset+5],row[offset+6]]
-        for(let lane=0;lane<3;lane++){
+        const receipts=[ack,row[offset+5],row[offset+6],row[offset+9]]
+        for(let lane=0;lane<receipts.length;lane++){
           if(!receipts[lane])continue
           const end=this.pending.findIndex(k=>k.seq===receipts[lane]&&(k.lane||0)===lane)
           if(end===-1)continue
@@ -233,12 +234,21 @@ export class View {
         from=until
       }
       if (p===me) {
+        let heldBoost=p.heldBoost
         for (const k of this.pending) {
-          if (k.action>=3 && k.action!==5 && k.action!==7) continue
+          if (k.action>=3 && k.action!==5 && k.action!==7 && k.action!==9) continue
           const turn = Math.max(from, Math.min(clock,k.tick))
           advance(turn)
-          if (k.action===2) {
-            if (ready<=turn) {boost=turn+Math.round(this.hz*p.stats.boost);ready=turn+Math.round(this.hz*p.stats.recharge)}
+          if(k.action===9&&!k.value){
+            if(heldBoost)boost=Math.min(turn,boost)
+            heldBoost=false
+          }
+          else if (k.action===2||k.action===9) {
+            if (ready<=turn) {
+              heldBoost=k.action===9
+              boost=turn+Math.round(this.hz*p.stats.boost)
+              ready=turn+Math.round(this.hz*p.stats.recharge)
+            }
           }else{
             this.segment(p.id,p.color,t0,turn,x0,z0,x,z,clock)
             x0=x;z0=z;t0=Math.max(turn,p.shieldEnd)
@@ -493,16 +503,23 @@ export class Game {
     return true
   }
   groundInput(fire=0,reload=0,swap=0,action=0){
-    if(!this.ground||this.closed||!this.view.id)return
+    if(!this.ground||this.closed||!this.view.id)return false
     const v=this.view.stick
     const msg='I'+[this.seq=this.seq%999999+1,Math.round(100*v.x),Math.round(100*v.z),Math.round(wrap(v.dir)*1000)%4000,fire,reload,swap,Math.max(-900,Math.min(900,Math.round(v.pitch*1000)))].join(',')+(action?','+action:'')
-    if(this.local)this.local.command(this.localP,msg)
-    else if(this.ws?.readyState===1&&this.ws.bufferedAmount<32768)this.ws.send(msg)
+    if(this.local){
+      if(!this.local.command(this.localP,msg))return false
+    }else{
+      if(this.ws?.readyState!==1||this.ws.bufferedAmount>=32768&&action!==23)return false
+      this.ws.send(msg)
+    }
+    if(action===2||action===22||action===23)this.view.predictBoost(action,this.seq,now())
+    return true
   }
   input(kind,value,slot) {
     if(this.ground)return false
-    const lane=kind==='steer'||kind==='heading'?1:kind==='aim'?2:0
-    const a=kind==='heading'?7:lane===1?5:lane===2?6:actions[kind],t=now()
+    const lane=kind==='steer'||kind==='heading'?1:kind==='aim'?2:kind==='boostStart'||kind==='boostStop'?3:0
+    const a=kind==='heading'?7:lane===1?5:lane===2?6:lane===3?9:actions[kind],t=now()
+    if(lane===3)value=+(kind==='boostStart')
     if(lane && !Number.isFinite(value))return false
     const tap=a===6&&Number.isInteger(slot)&&slot>=0&&slot<6
     if(a===5)value=Math.max(-100,Math.min(100,Math.round(value*100)))/100
@@ -512,13 +529,15 @@ export class Game {
     if (!a || this.closed || !this.view.id || (!lane && this.view.pending.filter(k=>!k.lane).length>=4)) return false
     if (lane===1) {
       if(this.view.pending.filter(k=>k.lane===1).length>=12 && !(a===5&&value===0))return false
+    } else if (lane===3||a===2) {
+      if(a===2||value){
+        if(t-this.lastBoost<250)return false
+        this.lastBoost=t
+      }
     } else if (a>=3) {
       const me=this.view.rows.get(this.view.id)
       if (!me || this.view.time(t)<Math.max(me.shieldEnd,a===4?me.blockReady:me.fireReady)) return false
       if (this.view.pending.some(k=>k.action===a || a!==4 && (k.action===3||k.action===6))) return false
-    } else if (a===2) {
-      if (t-this.lastBoost < 250) return false
-      this.lastBoost=t
     } else {
       if (t-this.lastTurn < MODES[this.mode].turnMs) return false
       this.lastTurn=t
@@ -527,7 +546,7 @@ export class Game {
     if (this.local) {
       if (!this.local.command(this.localP,tap?[8,slot*4000+Math.round(value*1000)]:lane?[a,value]:a,this.seq)) return false
     } else if (this.status==='live' && this.ws?.readyState===1) {
-      this.ws.send(tap?'T'+this.seq+','+(slot*4000+Math.round(value*1000)):lane?(a===7?'H':a===5?'A':'G')+this.seq+','+Math.round(value*(a===5?100:1000)):codes[kind]+this.seq)
+      this.ws.send(tap?'T'+this.seq+','+(slot*4000+Math.round(value*1000)):lane?(a===9?'U':a===7?'H':a===5?'A':'G')+this.seq+','+Math.round(value*(a===9?1:a===5?100:1000)):codes[kind]+this.seq)
     } else return false
     this.view.pending.push({seq:this.seq,lane,action:a,value,tick:this.view.time(t)})
     return true

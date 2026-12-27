@@ -66,8 +66,10 @@ function motion(p) {
   const m=[p.id,coord(p.x),coord(p.z),p.dir,p.t0,coord(p.x0),coord(p.z0),p.shieldEnd,p.boostEnd,p.ready,p.kos,p.deaths,p.streak,p.ack]
   if (p.rating!==undefined) m.push(p.rating,p.duel,p.duelDeaths,p.rivalId,p.wins)
   m.push(p.matchKos,p.matchDeaths,p.roundWins,p.fireReady,p.blockReady,p.steerSeq,p.fireSeq,p.steer)
-  // Optional trailing field keeps existing peers' acknowledgement offsets.
-  if(p.heading!=null)m.push(p.heading)
+  // Optional trailing fields preserve existing acknowledgement offsets.
+  if(p.heading!=null||p.boostSeq)m.push(p.heading??null)
+  if(p.boostSeq)m.push(p.boostSeq)
+  if(p.boostSeq&&p.holdActive)m.push(1)
   return m
 }
 function fresh() { return {add:[],remove:[],lines:[],events:[],clears:[]} }
@@ -407,6 +409,7 @@ export class World {
     p.x0 = p.x
     p.z0 = p.z
     p.boostEnd = 0
+    p.holdActive=false;p.holdIntent=null
     p.ready = this.tick
     p.lastTurn = -999
     p.hunt=0
@@ -437,23 +440,50 @@ export class World {
     }
     return limit
   }
+  // Test the actual bend, including diagonal cells and the second metre
+  // during boost. A straight ray out of the side of the bike can miss a
+  // post on the arc, or reject an exit that opens up by the end of it.
+  botClearance(p,heading,ticks) {
+    let {x,z,dir}=p
+    const blocked=(key,ghost)=>{
+      if(this.blocked[key])return true
+      if(ghost)return false
+      const wall=this.owners[key],block=this.combat.cells.size&&this.combat.cells.get(key)
+      return (wall&&wall!==p.id&&!this.teammate(p,wall))||(block&&!this.teammate(p,block))
+    }
+    for(let t=0;t<ticks;t++){
+      if(heading!=null&&dir!==heading)
+        dir=wrap(Math.round((dir+seekDelta(dir,heading,this.hz))*1e6)/1e6)
+      const vx=dx(dir),vz=dz(dir),ghost=this.tick+t<p.shieldEnd
+      for(let steps=this.tick+t<p.boostEnd?2:1;steps;steps--){
+        const nx=x+vx,nz=z+vz
+        if(Math.abs(nx)>=this.size||Math.abs(nz)>=this.size)return t
+        const middle=bridge(this,x,z,nx,nz)
+        if(blocked(this.index(nx,nz),ghost)||middle>=0&&blocked(middle,ghost))return t
+        x=nx;z=nz
+      }
+    }
+    return ticks
+  }
   driveBot(p) {
     if (this.tick<p.shieldEnd-5 || this.tick<p.nextThink) return
-    if (p.steer) this.command(p,[5,0])
     // React on a human-scale cadence, not to every simulation tick. Slight
     // differences in timing and preferred cutting distances prevent convoys.
     const easy=this.mode==='easy', hz=this.hz
     const novice=p.skill==='novice',regular=p.skill==='regular'
     const think=(easy ? .35 : hz>32 ? .14 : .185)*(novice?1.65:regular?1.22:1)
     p.nextThink=this.tick+Math.max(3,Math.round(hz*think*(.8+Math.random()*.55)))
-    const speed=this.tick<p.boostEnd ? 2 : 1
-    const gap=this.ray(p.x,p.z,p.dir,72,p.id)
-    const brake=Math.ceil(hz*think*(novice?1.09:regular?1.28:1.45))*speed
-    const left=this.ray(p.x,p.z,(p.dir+3)%4,60,p.id)
-    const right=this.ray(p.x,p.z,(p.dir+1)%4,60,p.id)
-    const safe=Math.max(6,brake)
-    if (gap<=brake) {
-      if (Math.max(left,right)>gap) this.command(p,left>right ? -1:1)
+    // Leave room to finish a bend even if the next decision is late.
+    // Hold a chosen heading across decisions unless that route closes.
+    const radiusTicks=Math.ceil(2/(Math.PI*turnRate(hz)))
+    const safe=radiusTicks+Math.max(p.nextThink-this.tick,Math.ceil(hz*think*(novice?1:regular?1.2:1.4)))
+    const gap=this.botClearance(p,p.heading,safe+1)
+    const bend=delta=>wrap(Math.round((p.dir+delta)*1000)/1000)
+    if (gap<=safe) {
+      const left=bend(-1),right=bend(1)
+      const a=this.botClearance(p,left,2*safe),b=this.botClearance(p,right,2*safe)
+      if(Math.max(a,b)>gap)this.command(p,[7,a===b?(p.id%2?left:right):a>b?left:right])
+      else if(p.heading!=null&&this.botClearance(p,null,safe+1)>gap)this.command(p,[5,0])
       return
     }
 
@@ -464,6 +494,9 @@ export class World {
       const x=q.x-p.x,z=q.z-p.z
       const distance=Math.abs(x)+Math.abs(z)
       if(!q.bot&&p.rivalId!==q.id&&o?.flags[p.team-1]?.carrier!==q.id){
+        // Give a new rider time to steer out of spawn before a bot
+        // cuts across the lane. Normal hits and trail rules still apply.
+        if(this.botLevel===0&&q.shieldEnd>0&&this.tick<q.shieldEnd+1.6*hz)continue
         if(waitForLane(this,p,q))continue
         // New riders should be able to break a chase by doubling back.
         // Lower tiers lose distant targets outside their forward view.
@@ -517,19 +550,17 @@ export class World {
       radius=25
     }
     const forward=x*dx(p.dir)+z*dz(p.dir),cross=x*dx(p.dir+1)+z*dz(p.dir+1)
-    const toward=cross>0 ? 1 : -1, lane=toward===1 ? right : left
-    // Bend into an intercept when there is enough room. Keep the sharp
-    // turn for hazards and late evasive maneuvers.
-    if (forward>0 && Math.abs(cross)>6 && gap>safe+7 && lane>safe && Math.random()<.22) {
-      const rate=Math.atan2(cross,forward)*2/Math.PI/((p.nextThink-this.tick)*turnRate(hz))
-      this.command(p,[5,Math.round(100*Math.max(-1,Math.min(1,rate)))/100])
-      return
+    if(p.heading!=null)return
+    const angle=Math.atan2(cross,forward)*2/Math.PI
+    const chase=forward>0&&Math.abs(cross)>6&&Math.random()<.22
+    if(chase || forward<radius || Math.abs(cross)>forward*1.8+15 || Math.random()<.045){
+      if(Math.abs(cross)>radius*.5||forward<0){
+        const turn=bend(Math.max(-1,Math.min(1,angle)))
+        if(this.botClearance(p,turn,safe+1)>safe){this.command(p,[7,turn]);return}
+      }
     }
-    if (forward<radius || Math.abs(cross)>forward*1.8+15 || Math.random()<.045) {
-      if (lane>safe && Math.abs(cross)>radius*.5) {this.command(p,toward);return}
-      if (forward<0 && Math.max(left,right)>safe) {this.command(p,left>right ? -1:1);return}
-    }
-    if (!easy && !novice && p.ready<=this.tick && gap>Math.min(64,hz*1.55) && forward>25 && Math.random()<(regular?.08:.17))
+    if (!easy && !novice && p.ready<=this.tick && forward>25 &&
+        Math.random()<(regular?.08:.17) && this.ray(p.x,p.z,p.dir,72,p.id)>Math.min(64,hz*1.55))
       this.command(p,2)
   }
   command(p,action,seq=0) {
@@ -537,6 +568,12 @@ export class World {
     // steering samples from slowing a turn or filling the discrete queue.
     if (Array.isArray(action)) {
       const [kind,value]=action
+      if(kind===9&&action.length===2&&(value===1||value===0)&&!p.bot){
+        if(this.pregame||this.result||!this.alive(p))return true
+        p.boostSeq=seq;p.holdIntent=value
+        this.dirty.add(p)
+        return true
+      }
       // A tap contains a bearing and a unique paint slot. Correct a
       // small amount of travel in transit, then trace the ordinary beam.
       // No client ever supplies a hit, damage or a world position.
@@ -562,6 +599,8 @@ export class World {
       this.dirty.add(p)
       return true
     }
+    // The legacy quarter-turn buttons are a human control only.
+    if(p.bot&&(action===-1||action===1))return false
     if (p.queue.length >= 4 || ![-1,1,2,3,4].includes(action)) return false
     // A late input from the preceding life is valid traffic but must never
     // leak across a countdown into the next bike's steering queue.
@@ -575,6 +614,13 @@ export class World {
     this.history.push(line)
     this.changes.lines.push(line)
   }
+  startBoost(p,held){
+    if(p.ready>this.tick)return false
+    p.boostEnd=this.tick+Math.round(this.hz*p.stats.boost)
+    p.ready=this.tick+Math.round(this.hz*p.stats.recharge)
+    p.holdActive=held
+    return true
+  }
   prepare(p) {
     if (p.bot) this.driveBot(p)
     p.use=0
@@ -582,17 +628,19 @@ export class World {
     p.nextAim=null
     p.cause='wall'
     let change = this.tick===p.boostEnd
+    if(change)p.holdActive=false
+    // Release bypasses the discrete action queue and leaves recharge intact.
+    if(p.holdIntent===0&&p.holdActive){
+      p.boostEnd=this.tick;p.holdActive=false;change=true
+    }else if(p.holdIntent===1&&this.startBoost(p,true))change=true
+    p.holdIntent=null
     if (p.queue.length && (this.tick - p.lastTurn >= (this.mode==='easy' ? 2 : TURN_DELAY) || p.queue[0][0] >= 2)) {
       const [action,seq] = p.queue.shift()
       p.ack = seq
       this.dirty.add(p)
       if (action>=3) p.use=action
       else if (action === 2) {
-        if (p.ready <= this.tick) {
-          p.boostEnd = this.tick + Math.round(this.hz*p.stats.boost)
-          p.ready = this.tick + Math.round(this.hz*p.stats.recharge)
-          change = true
-        }
+        if(this.startBoost(p,false))change=true
       } else {
         if(p.heading!=null){p.heading=null;p.steer=0}
         p.dir=wrap(p.dir+action)
@@ -762,6 +810,7 @@ export class World {
     else if (this.alive(p)) this.seal(p)
     p.x0=p.x;p.z0=p.z;p.t0=this.tick
     p.boostEnd=p.shieldEnd=p.steer=0
+    p.holdActive=false;p.holdIntent=null
     p.aim=p.nextAim=p.heading=null
     if(p.queue.length) p.ack=p.queue[p.queue.length-1][1]
     p.queue.length=0
