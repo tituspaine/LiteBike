@@ -1,4 +1,4 @@
-import { World, DX, DZ, byScore, modeOf, MODES, HEAT, TTL, MIN_SIZE, cleanColor, cleanName, cleanStyle, cleanModel, cleanSide, tune, tier, byRating } from './sim.js'
+import { World, DX, DZ, byScore, modeOf, MODES, HEAT, MIN_SIZE, cleanColor, cleanName, cleanStyle, cleanModel, cleanSide, tune, tier, byRating } from './sim.js'
 
 const now = () => performance.now()
 const clamp = n => Math.max(0,Math.min(1,n))
@@ -30,6 +30,7 @@ export class View {
   apply(d,t) {
     if (d.id) {
       this.id=d.id
+      this.room=d.room||null
       this.rows.clear()
       this.events.length=0
       this.pending.length=0
@@ -43,7 +44,12 @@ export class View {
     }
     this.tick = d.tick
     this.size = d.size
-    if (d.roundEnd !== this.end) this.lines.length = 0
+    if (d.roundEnd !== this.end) {
+      this.lines.length = 0
+      this.pending.length = 0
+    }
+    this.result=d.result||null
+    this.restartAt=d.restartAt||0
     this.end = d.roundEnd
     this.duelEnd = d.duelEnd || 0
     this.objective = d.objective || null
@@ -67,27 +73,31 @@ export class View {
       }
       Object.assign(p,{ax:x,az:z,ad:dir,at:d.tick,t0,x0,z0,shieldEnd,boostEnd,ready,kos,deaths,streak})
     }
+    for (const p of this.rows.values()) {
+      const l=d.lives?.[p.id]
+      if (!l) continue
+      p.lives=l[0];p.respawnTick=l[1]
+      p.out=p.lives===0
+      p.dead=!!(p.out || p.respawnTick)
+      if(p.id===this.id && (p.dead || this.result))this.pending.length=0
+    }
     if (rerank) {
       this.players = Array.from(this.rows.values()).sort(this.mode==='ranked' ? byRating : byScore)
       this.players.forEach((p,i)=>p.rank=i+1)
-      this.leaderboard = this.players.slice(0,5)
+      this.leaderboard = this.players.slice()
     }
-    if (this.lines.length && this.lines[0][3]+TTL <= d.tick) {
-      let first = 1
-      while (first < this.lines.length && this.lines[first][3]+TTL <= d.tick) ++first
-      this.lines.splice(0,first)
-    }
+    if (d.clears?.includes(this.id)&&!this.rows.get(this.id)?.dead) this.events.push({type:'clear',id:this.id})
+    if (d.clears?.length) this.lines=this.lines.filter(l=>!d.clears.includes(l[0]))
     for (const line of d.lines) this.lines.push(line)
     for (const e of d.events) if (e.type!=='duel' || e.id===this.id) this.events.push(e)
     if (this.events.length>96) this.events.splice(0,this.events.length-96)
   }
   segment(id,color,a,b,x,z,x2,z2,clock) {
-    if (b <= a || b + TTL <= clock || (x===x2 && z===z2)) return
-    const clip = Math.max(0,(clock-TTL-a)/(b-a))
+    if (b <= a || (x===x2 && z===z2)) return
     const i = this.trails.length
     const l = this.pool[i] || (this.pool[i]={})
-    l.id=id; l.color=color; l.x=x+(x2-x)*clip; l.z=z+(z2-z)*clip; l.x2=x2; l.z2=z2
-    l.life = clamp((b+TTL-clock)/this.hz)
+    l.id=id; l.color=color; l.x=x; l.z=z; l.x2=x2; l.z2=z2
+    l.life = 1
     this.trails.push(l)
   }
   frame(t,status,ping) {
@@ -97,7 +107,12 @@ export class View {
     for (const l of this.lines) this.segment(l[0],l[1],l[2],l[3],l[4],l[5],l[6],l[7],clock)
     while (this.pending.length && t-this.pending[0].at > 1000) this.pending.shift()
     for (const p of this.players) {
-      const dt = clock-p.at
+      p.respawn=p.dead&&!p.out?Math.max(0,(p.respawnTick-clock)/this.hz):0
+      if(p.dead){
+        p.x=p.ax;p.z=p.az;p.dir=p.ad;p.speed=p.shield=p.boost=p.charge=0
+        continue
+      }
+      const dt = this.result ? 0 : clock-p.at
       const extra = Math.max(0,Math.min(dt,p.boostEnd-p.at))
       let x=p.ax, z=p.az, dir=p.ad, boost=p.boostEnd, ready=p.ready
       let x0=p.x0,z0=p.z0,t0=p.t0
@@ -127,21 +142,22 @@ export class View {
       p.shield=Math.max(0,(p.shieldEnd-clock)/this.hz)
       p.boost=Math.max(0,(boost-clock)/this.hz)
       p.charge=clamp(1-(ready-clock)/(Math.round(this.hz*p.stats.recharge)))
-      p.speed=p.boost>0 ? 2*this.hz : this.hz
-      if (p.at >= p.shieldEnd && t0>=p.shieldEnd)
+      p.speed=this.result ? 0 : p.boost>0 ? 2*this.hz : this.hz
+      if (!this.result && p.at >= p.shieldEnd && t0>=p.shieldEnd)
         this.segment(p.id,p.color,t0,clock,x0,z0,x,z,clock)
     }
     const events = this.events
     this.events = []
     return {mode:this.mode,speed:this.hz,me,players:this.players,leaderboard:this.leaderboard,trails:this.trails,
       objective:this.objective || null,rival:this.rows.get(me?.rivalId) || null,duelRemaining:Math.max(0,((this.duelEnd||0)-clock)/this.hz),
+      result:this.result,restart:Math.max(0,(this.restartAt-clock)/this.hz),room:this.room,
       size:this.size,events,humans:this.humans,status,ping,online:status==='live',
       remaining:Math.max(0,(this.end-clock)/this.hz)}
   }
 }
 
 export class Game {
-  constructor({name='',color=0,offline=false,mode,model=0,kit=0,side=0}={}) {
+  constructor({name='',color=0,offline=false,mode,model=0,kit=0,side=0,room='',party='',ticket=''}={}) {
     this.mode=modeOf(mode)
     this.hz=MODES[this.mode].hz
     this.name=cleanName(name)
@@ -149,6 +165,8 @@ export class Game {
     this.model=cleanModel(model)
     this.kit=cleanStyle(kit)
     this.side=cleanSide(side)
+    this.party=party;this.ticket=ticket
+    this.room=room
     this.view=new View(this.mode)
     this.status='connecting'
     this.ping=0
@@ -165,7 +183,7 @@ export class Game {
     this.ping=0
     if (this.local) return
     const w = new World(this.mode)
-    w.warmup()
+    w.populate()
     const p = w.addHuman(this.name,this.color,this.model,this.kit,this.side)
     w.packet()
     this.local=w; this.localP=p
@@ -183,6 +201,9 @@ export class Game {
       url.searchParams.set('model',this.model)
       url.searchParams.set('kit',this.kit)
       if (this.side) url.searchParams.set('side',this.side)
+      if (this.party) {
+        url.searchParams.set('party',this.party); url.searchParams.set('ticket',this.ticket)
+      } else if (this.room) url.searchParams.set('room',this.room)
       this.ws=ws=new WebSocket(url)
     } catch { this.retry(); return }
     let last=now(), pingAt=-Infinity, ready=false
@@ -192,6 +213,11 @@ export class Game {
       clearInterval(this.heartbeat)
       try { ws.close() } catch {}
       if (this.closed) return
+      if (code===4004) {
+        this.room=''
+        if(this.party||!this.retries){this.practice('unavailable');return}
+        this.retry();return
+      }
       if (code===4001) { this.practice('full'); this.timer=setTimeout(()=>this.connect(),18000); return }
       this.retry()
     }
@@ -211,11 +237,19 @@ export class Game {
         if (Number.isSafeInteger(message?.from)) this.onsignal?.(message.from,message.payload)
         return
       }
+      if(typeof e.data==='string' && e.data[0]==='Q'){
+        const [code,id]=e.data.slice(1).split(':')
+        const p=this.view.rows.get(+id)
+        if(p)this.onquick?.(p,+code)
+        return
+      }
       if (e.data==='!') { this.ping=Math.round(last-pingAt); return }
       try {
         const d=JSON.parse(e.data)
+        if(d.type==='error')return
         if (!ready && !d.id) return
         this.view.apply(d,last)
+        if(d.room)this.room=d.room
         ready=true
         this.local=this.localP=null
         this.status='live'
@@ -231,6 +265,11 @@ export class Game {
     const delay = Math.min(25000,700*2**Math.min(6,this.retries-1)) + Math.random()*600
     this.timer=setTimeout(()=>this.connect(),delay)
   }
+  quick(index) {
+    if(this.ws?.readyState!==1||this.status!=='live')return false
+    this.ws.send('Q'+index)
+    return true
+  }
   signal(targetId,payload) {
     if (this.closed || this.status!=='live' || this.ws?.readyState!==1 || this.ws.bufferedAmount>262144 ||
         !Number.isSafeInteger(targetId) || targetId===this.view.id || payload==null) return false
@@ -245,6 +284,7 @@ export class Game {
   }
   input(kind) {
     const a = actions[kind], t=now()
+    if (this.view.result || this.view.rows.get(this.view.id)?.dead) return false
     if (!a || this.closed || !this.view.id || this.view.pending.length>=4) return false
     if (a===2) {
       if (t-this.lastBoost < 250) return false

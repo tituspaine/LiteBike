@@ -18,10 +18,20 @@ export default {
       if(!/^[a-f0-9-]{36}$/.test(challenge))return new Response(null,{status:400})
       return Response.json({day:Math.floor(Date.now()/86400000),challenge},{headers:{...common,'Cache-Control':'no-store'}})
     }
-    if(path==='/play'||path==='/status'){
-      if(path==='/play'){
+    if(path==='/play'||path==='/party'||path==='/chat'||path==='/status'){
+      if(path!=='/status'){
         if(req.headers.get('Origin')!==url.origin)return new Response('Origin mismatch',{status:403})
         if(req.headers.get('Upgrade')?.toLowerCase()!=='websocket')return new Response('WebSocket required',{status:426})
+      }
+      if(path==='/chat'){
+        const channel=url.searchParams.get('channel')||'world'
+        if(!/^(world|[a-f0-9]{64})$/.test(channel))return new Response('Bad channel',{status:400})
+        return env.GAME.get(env.GAME.idFromName('chat-'+channel)).fetch(req)
+      }
+      if(path==='/party'||path==='/play'&&url.searchParams.has('party')){
+        const code=url.searchParams.get('party')||''
+        if(!/^[a-f0-9]{32}$/.test(code))return new Response('Invalid room',{status:400})
+        return env.GAME.get(env.GAME.idFromName('party-'+code),{locationHint:'enam'}).fetch(req)
       }
       const mode=modeOf(url.searchParams.get('mode'))
       const stub=env.GAME.get(env.GAME.idFromName('grid-1-'+mode),{locationHint:'enam'})

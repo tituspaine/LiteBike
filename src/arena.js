@@ -1,3 +1,5 @@
+import {Party} from './party.js'
+import {Relay} from './relay.js'
 import { World, modeOf, MODES, CAPACITY, HEAT, MIN_SIZE } from './sim.js'
 
 // An arena is intentionally transient. It only ticks while riders are present.
@@ -5,33 +7,73 @@ import { World, modeOf, MODES, CAPACITY, HEAT, MIN_SIZE } from './sim.js'
 // permits setTimeout. A process restart starts a new heat on client reconnect.
 export class Arena {
   constructor() {
+    this.rooms = new Map()
+  }
+  async fetch(request) {
+    const url=new URL(request.url)
+    if(url.pathname==='/chat'){
+      this.relay??=new Relay()
+      return this.relay.join(url.searchParams.get('channel')!=='world' && url.searchParams.has('channel'))
+    }
+    if(url.pathname==='/party'||url.pathname==='/play'&&url.searchParams.has('party')){
+      this.party??=new Party(Room)
+      return this.party.fetch(request)
+    }
+    const mode=modeOf(url.searchParams.get('mode'))
+    if (url.pathname==='/status') {
+      let humans=0,bots=0
+      for (const room of this.rooms.values()) {
+        humans+=room.clients.size
+        bots+=room.world.riders.size-room.clients.size
+      }
+      return Response.json({mode,speed:MODES[mode].hz,humans,bots,rooms:this.rooms.size,
+        capacity:CAPACITY,remaining:HEAT,size:MIN_SIZE},{headers:{'Cache-Control':'no-store'}})
+    }
+    if (url.pathname!=='/play' || request.method!=='GET' || request.headers.get('Upgrade')?.toLowerCase()!=='websocket')
+      return new Response('WebSocket required',{status:426})
+    const key=url.searchParams.get('room')
+    let room=key ? this.rooms.get(key) : null
+    if (!key) {
+      // All joins run synchronously before yielding to another request.
+      for (const candidate of this.rooms.values()) {
+        if (candidate.clients.size<CAPACITY && (!room || candidate.clients.size>room.clients.size)) room=candidate
+      }
+    }
+    if (!key && !room && this.rooms.size<54) {
+      const code=crypto.randomUUID().replaceAll('-','').slice(0,12)
+      room=new Room(code,()=>this.rooms.delete(code))
+      this.rooms.set(code,room)
+    }
+    if (!room || room.clients.size>=CAPACITY) {
+      const pair=new WebSocketPair()
+      pair[1].accept()
+      pair[1].close(key ? 4004 : 4001,key?'Match unavailable':'Full')
+      return new Response(null,{status:101,webSocket:pair[0]})
+    }
+    return room.join(url,mode)
+  }
+}
+
+// A six-seat match has its own simulation, clock, aliases and peer routing.
+export class Room {
+  constructor(code='',empty=()=>{}) {
+    this.code=code
+    this.empty=empty
     this.world = null
     this.clients = new Map()
     this.peers = new Map()
     this.timer = null
     this.due = 0
   }
-  async fetch(request) {
-    const url = new URL(request.url)
-    const mode=modeOf(url.searchParams.get('mode'))
-    if (url.pathname === '/status') {
-      return Response.json(this.world?.status() || {mode,speed:MODES[mode].hz,humans:0,bots:0,capacity:CAPACITY,remaining:HEAT,size:MIN_SIZE},
-        {headers:{'Cache-Control':'no-store'}})
-    }
-    if (url.pathname !== '/play' || request.method !== 'GET' || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket')
-      return new Response('WebSocket required', {status:426})
+  join(url,mode) {
     const [client,socket] = Object.values(new WebSocketPair())
     socket.accept()
     const response = new Response(null,{status:101,webSocket:client})
-    if (this.clients.size >= CAPACITY) {
-      socket.close(4001,'Full')
-      return response
-    }
     if (!this.world) {
       this.world = new World(mode)
       this.hz=this.world.hz
       this.interval=Math.max(2,Math.round(this.hz/10))
-      this.world.warmup()
+      this.world.populate()
     }
     // Never accept a name or profile from the request. The only identity is
     // a short-lived number assigned by this running arena.
@@ -80,6 +122,14 @@ export class Arena {
       this.leave(ws,4008,'Input limit'); return
     }
     state.seen = now
+    if (/^Q[0-7]$/.test(data)) {
+      if (now<(state.nextQuick||0))return
+      state.nextQuick=now+1400
+      for (const peer of this.clients.keys()) {
+        try { peer.send(data+':'+state.p.id) } catch {}
+      }
+      return
+    }
     if (data === '?') {
       if (now - state.lastPing < 500) return
       state.lastPing = now
@@ -88,6 +138,7 @@ export class Arena {
     }
     if (!/^[LRB][0-9]{1,6}$/.test(data)) { this.leave(ws,4002,'Invalid input'); return }
     const action = data[0]==='L' ? -1 : data[0]==='R' ? 1 : 2
+    if (state.p.respawnTick || state.p.lives===0 || this.world.result) return
     if (!this.world.command(state.p,action,Number(data.slice(1)))) this.leave(ws,4008,'Input queue')
   }
   leave(ws,code=1000,reason='') {
@@ -99,6 +150,7 @@ export class Arena {
     if (!this.clients.size) {
       clearTimeout(this.timer)
       this.timer = this.world = null
+      this.empty()
     } else {
       this.world.leave(state.p)
       this.world.populate()
@@ -126,7 +178,7 @@ export class Arena {
     for (const [ws,c] of this.clients) {
       if (now-c.seen>20000 || ws.bufferedAmount > 262144 || ws.readyState!==1) { dropped.push(ws); continue }
       try {
-        ws.send(c.initial ? JSON.stringify(this.world.packet(c.p.id)) : delta)
+        ws.send(c.initial ? JSON.stringify({...this.world.packet(c.p.id),room:this.code}) : delta)
         c.initial = false
       } catch { dropped.push(ws) }
     }

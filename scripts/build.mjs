@@ -14,7 +14,7 @@ function add(path,type,bytes){
 const js=await build({entryPoints:['src/main.js'],write:false,bundle:true,minify:true,format:'iife',target:'es2021',legalComments:'inline'})
 add('/game.js','text/javascript; charset=utf-8',js.outputFiles[0].contents)
 add('/','text/html; charset=utf-8',read('public/index.html'))
-add('/ui.css','text/css; charset=utf-8',read('public/ui.css'))
+add('/ui.css','text/css; charset=utf-8',Buffer.concat(['ui','landscape','staging','play'].map(name=>read('public/'+name+'.css'))))
 add('/icon.svg','image/svg+xml',read('public/icon.svg'))
 for(const [name,font,weight] of [['space','space-grotesk',500],['ox','oxanium',700]])
   add('/'+name+'.woff2','font/woff2',read('node_modules/@fontsource/'+font+'/files/'+font+'-latin-'+weight+'-normal.woff2'))

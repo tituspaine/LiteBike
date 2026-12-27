@@ -14,6 +14,8 @@
 <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 <symbol id="mark" viewBox="0 0 56 33"><path stroke="none" fill="currentColor" d="M0 33 19 0h12L12 33zm16 0L35 0h12L28 33zm16 0 13-22h11L43 33z"/></symbol>
 <symbol id="speaker" viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9z"/><path class="loud" d="M16 8c3 2 3 6 0 8m3-11c5 4 5 10 0 14"/><path class="muted" d="m16 9 6 6m0-6-6 6"/></symbol>
+<symbol id="talk" viewBox="0 0 24 24"><path d="M3 3h18v14H10l-6 4v-4H3zM7 8h10M7 12h6"/></symbol>
+<symbol id="config" viewBox="0 0 24 24"><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h3m4 0h11"/></symbol>
 <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></symbol>
 <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2c0-6 16-6 16 0v2"/></symbol>
 <symbol id="shuffle" viewBox="0 0 24 24"><path d="M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3c2 0 3-2 4-3m4-6c1-2 2-3 4-3h3m-3-3 3 3-3 3"/></symbol>
@@ -33,7 +35,8 @@
 <div class="maker"><svg><use href="#mark"/></svg> ORENDRIX <span>ARCADE</span></div>
 <div class="tools">
 <span id="online"><i></i><b id="presence">CHECKING GRID</b></span>
-<button id="profile" class="icon" aria-label="Local profile and sign-in" title="Local profile and sign-in"><svg><use href="#person"/></svg></button><button id="sound" class="icon" aria-label="Mute sound" title="Sound"><svg><use href="#speaker"/></svg></button>
+<button id="profile" class="icon" aria-label="Local profile and sign-in" title="Local profile and sign-in"><svg><use href="#person"/></svg></button><button id="lobbyChat" class="icon" aria-label="Chat" title="Chat"><svg><use href="#talk"/></svg></button>
+<button id="settings" class="icon" aria-label="Settings" title="Settings"><svg><use href="#config"/></svg></button>
 <button id="screen" class="icon" aria-label="Toggle fullscreen" title="Fullscreen"><svg><use href="#expand"/></svg></button>
 </div>
 </header>
@@ -48,7 +51,7 @@
 <path fill-rule="evenodd" d="M366 0H430L442 12V31L434 39L443 48V66L431 78H366ZM389 17V31H416L419 28V20L416 17ZM389 47V61H417L420 58V50L417 47Z"/>
 <path d="M451 0H474V78H451ZM482 0H505V30L531 0H560L526 38L562 78H532L505 47V78H482ZM568 0H633V18H590V30H630V47H590V60H634V78H568Z"/>
 </g></g></svg></h1>
-<p>Trap rivals with your trail. Score the most KOs in 3 minutes.</p>
+<p>Six riders. Four lives each. Be the last bike on the grid.</p>
 </section>
 <form id="launch" autocomplete="off">
 <label for="pilot">CALLSIGN</label>
@@ -61,29 +64,37 @@
 </form>
 </main>
 <div id="rewards">
-<button id="daily" class="icon" title="Daily credits" aria-label="Claim daily credits"><svg viewBox="0 0 24 24"><path d="M3 8h18v4H3zM5 12v9h14v-9M12 8v13M12 8C1 8 7-3 12 8c5-11 11 0 0 0Z"/></svg></button>
+<button id="resources" class="icon" title="Rewards and resources" aria-label="Rewards and resources"><svg viewBox="0 0 24 24"><path d="M3 8h18v4H3zM5 12v9h14v-9M12 8v13M12 8C1 8 7-3 12 8c5-11 11 0 0 0Z"/></svg></button>
 <button id="clan" class="icon" title="Bike clans" aria-label="Bike clans"><svg viewBox="0 0 24 24"><path d="m12 2 8 3v7c0 4-3 7-8 10-5-3-8-6-8-10V5zM8 12l4-4 4 4m-8 4 4-4 4 4"/></svg></button>
+<button id="rooms" title="Host a room" aria-label="Host a room"><svg viewBox="0 0 24 24"><circle cx="9" cy="7" r="3.5"/><path d="M2 20v-2c0-6 14-6 14 0v2M16 9h7m-3.5-3.5v7"/></svg>ROOMS</button>
 <button id="garage" aria-label="Open garage"><svg viewBox="0 0 24 24"><path d="m3 10 9-6 9 6v10h-4v-8H7v8H3zM10 16h4m-4 4h4"/></svg><div>GARAGE<small id="garageName"></small></div><svg><use href="#chev"/></svg></button>
 </div><dialog id="garagePanel"><button class="icon" id="garageExit" aria-label="Close garage"><svg><use href="#close"/></svg></button><div class="kicker"><em></em> GARAGE</div><h2 id="funds"></h2><div id="record"></div><h3>Chassis</h3><div id="models"></div><h3>Upgrade</h3><div id="kits"></div><p id="specs"></p><p id="special"></p><button id="equip" class="go"></button></dialog>
 <footer><div class="keyguide"><kbd>←</kbd><kbd>→</kbd> TURN <s></s><kbd>SPACE</kbd> BOOST <s></s><kbd>C</kbd> CAMERA</div><div class="location"><svg><use href="#pin"/></svg><span id="sector">SECTOR 01</span> <i></i> <b id="locationTitle">NOVA CITY</b></div></footer>
 <div id="hud" hidden>
-<div id="leftStats"><div class="score"><b id="kos">0</b> KO <i></i> <b id="rank">—</b> RANK</div><div id="connection"></div><div id="leaders"></div></div>
+<div id="leftStats"><div class="score"><b id="kos">0</b> KO <i></i> <b id="rank">—</b> RANK</div><div id="lives"></div><div id="connection"></div><div id="leaders"></div></div>
 <div id="clock">3:00</div><div id="match"></div>
-<div class="rightStats"><div id="driving"><button id="friends" aria-label="Friends and chat" title="Friends and chat (F)" class="icon"><svg viewBox="0 0 24 24"><path d="M3 3h18v14H10l-6 4v-4H3zM7 8h10M7 12h6"/></svg></button><button id="camera" aria-label="Switch camera" class="icon" title="Switch camera (C)"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg></button><button id="pause" aria-label="Game menu" title="Menu (Esc)" class="icon"><svg><use href="#menu"/></svg></button></div><canvas id="map" width="360" height="360"></canvas></div>
+<div class="rightStats"><div id="driving"><button id="sound" class="icon" aria-label="Mute" title="Mute"><svg><use href="#speaker"/></svg></button><button id="friends" aria-label="Friends and chat" title="Friends and chat (F)" class="icon"><svg viewBox="0 0 24 24"><path d="M3 3h18v14H10l-6 4v-4H3zM7 8h10M7 12h6"/></svg></button><button id="camera" aria-label="Switch camera" class="icon" title="Switch camera (C)"><svg viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg></button><button id="pause" aria-label="Game menu" title="Menu (Esc)" class="icon"><svg><use href="#menu"/></svg></button></div><canvas id="map" width="360" height="360"></canvas></div>
+<div id="radio" hidden></div>
+<button class="icon" id="quick" title="Quick chat (Q)" aria-label="Quick chat"><svg viewBox="0 0 24 24"><path d="M7 5H3v14h10l5 3v-3h3V9h-4"/><path fill="currentColor" d="M13 2 8 11h4l-1 5 6-9h-4l2-5z"/></svg></button>
+<div id="pings" hidden></div>
+<div id="riderHint">TAP EITHER SIDE TO TURN <span>↑</span> SWIPE UP TO BOOST</div>
 <div id="banner" role="status"></div>
 <div id="alert"></div>
 <div id="dash"><div class="speed"><strong id="speed">108</strong> KM/H</div><button id="boost" aria-label="Boost"><svg><use href="#bolt"/></svg><b id="boostLabel">BOOST</b><div id="charge"></div></button></div>
 <button class="turn" id="left" aria-label="Turn left"><svg><use href="#chev"/></svg></button>
 <button class="turn" id="right" aria-label="Turn right"><svg><use href="#chev"/></svg></button>
+<div id="fade" hidden></div><div id="return" hidden role="status"><div id="impact"></div><strong id="count"></strong><div id="reserve"></div></div>
 </div>
+<dialog id="rotate" class="sheet"><svg viewBox="0 0 90 60"><rect x="12" y="14" width="66" height="35" rx="7"/><path d="M20 28v8M39 6h39l9 10m-10 0h10V6"/></svg><h2>Turn your phone sideways</h2><p>Tap either side to turn. Swipe up to boost.</p><button id="rotateCancel">Back to lobby</button></dialog>
+<dialog id="vault" class="sheet"><button class="icon x" aria-label="Close rewards"><svg><use href="#close"/></svg></button><div class="kicker">RIDER REWARDS</div><h2 id="balance"></h2><div class="progress"><i id="progress"></i></div><div id="nextLevel"></div><div id="rewardsList"></div><button id="daily" class="go">CLAIM 25 CR</button><p id="dailyNote">A new reward opens at midnight UTC.</p></dialog>
 <dialog id="info">
 <button class="icon" id="dismiss" aria-label="Close"><svg><use href="#close"/></svg></button>
 <div class="kicker"><em></em> LIGHT BIKE</div><h2 id="heading">How to play</h2>
-<div id="guide"><p>Make riders hit your trail to score a KO. Avoid all trails, including your own, and the glowing perimeter. In free-for-all, the rider with the most KOs in three minutes wins.</p>
-<p>Crashes send you straight back with a short shield. Every speed has its own live arena. All three stage visuals share that arena. AI fills quiet heats. Practice stays offline.</p>
-<div class="commands"><span>Turn 90°</span><b>A / D, arrows or tap sides</b><span>Boost</span><b>Space or lightning button</b><span>Camera</span><b>C or camera button</b><span>Friends / voice</span><b>F or chat button</b><span>Menu</span><b>Esc or menu button</b></div>
-<p class="sub">Swipe left or right to steer on touchscreens. Boost recharges automatically. Ranked auto-pairs rivals for 30s. KOs score 2, rival KOs score 3. Fewer deaths break ties. Session ratings reset on exit. Cyan is Dawn, pink is Dusk. Use the map to find flags and control zones.</p></div>
-<div id="choices" hidden></div><div id="liveOptions" hidden><p>The arena keeps running while this menu is open.</p><button id="toggleSound"></button><button id="graphics"></button></div>
+<div id="guide"><p>Six bikes, six unique colors. Cross your own trail to erase it and start a new one. Hit another bike’s trail or the boundary and you lose your trail and a life. Return after three seconds with a short shield.</p>
+<p>Solo riders start with four lives. Survive the others or finish with the most lives, then KOs. Teams of three share twelve lives. Win by exhausting the other team’s lives or leading on objectives when time runs out.</p>
+<div class="commands"><span>Turn 90°</span><b>A / D, arrows or tap sides</b><span>Boost</span><b>Swipe up or Space</b><span>Camera</span><b>C or camera button</b><span>Friends / voice</span><b>F or chat button</b><span>Menu</span><b>Esc or menu button</b></div>
+<p class="sub">Hold your phone sideways. Swipe left or right to steer. Press Q for quick chat. Ranked auto-pairs rivals for 30s. KOs score 2, rival KOs score 3. Fewer deaths break ties. Session ratings reset on exit. Cyan is Dawn, pink is Dusk. Use the map to find flags and control zones.</p></div>
+<div id="choices" hidden></div><div id="liveOptions" hidden><p id="liveNote"></p><div class="prefgrid"><button id="toggleSound"></button><button id="graphics"></button><button id="toggleTips"></button><button id="toggleRadio"></button><button id="toggleInvites"></button><button id="share">Share game</button></div><div id="shareResult"></div></div>
 <button id="resume" class="go">GOT IT</button>
 <button id="leave" hidden>Leave arena</button>
 </dialog>

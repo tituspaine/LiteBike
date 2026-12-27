@@ -66,3 +66,31 @@ test('same-mode peers see the same turn while the other arena remains empty',asy
   assert.equal(live.humans,2)
   assert.equal((await status('ranked')).humans,0)
 })
+
+test('world and clan channels stay separate, issue temporary IDs and limit repeated sends',async t=>{
+  const listen=async channel=>{
+    const socket=new WebSocket(origin.replace('http:','ws:')+'/chat?channel='+channel,{origin})
+    t.after(()=>socket.close())
+    const [wire]=await once(socket,'message',{signal:AbortSignal.timeout(5500)})
+    const [id]=JSON.parse(wire)
+    assert.match(id,/^[0-9a-f]{8}$/)
+    return {socket,id}
+  }
+  const [a,b,c]=await Promise.all([listen('world'),listen('world'),listen('c'.repeat(64))])
+  const got=[],clan=[]
+  b.socket.on('message',raw=>got.push(JSON.parse(raw)))
+  c.socket.on('message',raw=>clan.push(JSON.parse(raw)))
+  const receive=()=>once(a.socket,'message',{signal:AbortSignal.timeout(5000)})
+  let echo=receive()
+  a.socket.send('hello')
+  assert.deepEqual(JSON.parse((await echo)[0]),[a.id,'hello'])
+  echo=receive()
+  a.socket.send('too fast')
+  assert.equal(String((await echo)[0]),'!')
+  const clanEcho=once(c.socket,'message',{signal:AbortSignal.timeout(5000)})
+  c.socket.send('aGVsbG8=')
+  await clanEcho
+  await new Promise(done=>setTimeout(done,85))
+  assert.deepEqual(got,[[a.id,'hello']])
+  assert.deepEqual(clan,[[c.id,'aGVsbG8=']])
+})

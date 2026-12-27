@@ -1,0 +1,119 @@
+/* Keep the garage and cockpit controls clear of display cutouts. */
+@media (orientation:landscape) {
+  :root {
+    --home-left:max(3vw,calc(env(safe-area-inset-left) + 9px));
+    --home-right:max(3vw,calc(env(safe-area-inset-right) + 9px));
+    --home-top:max(2.6dvh,calc(env(safe-area-inset-top) + 5px));
+    --home-floor:max(2.6dvh,calc(env(safe-area-inset-bottom) + 4px));
+    --panel-max:calc(100dvh - env(safe-area-inset-bottom) - env(safe-area-inset-top) - 12px);
+  }
+  dialog:is(#info,#account,#garagePanel,#crew) {
+    inset:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    max-width:calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 20px);
+    max-height:var(--panel-max);
+    overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#484466 transparent
+  }
+  #rewards{right:max(var(--pad),var(--home-right))}
+}
+@media (orientation:landscape) and (max-height:780px) {
+  body.tuning header{visibility:hidden}
+  #garagePanel{margin:auto auto auto 2vw;width:clamp(335px,45vw,460px);padding:clamp(12px,3dvh,22px);background:#0d0d20fa}
+  #garagePanel .kicker{display:inline-flex;vertical-align:middle;font-size:11px;letter-spacing:.18em;gap:7px}
+  #garagePanel .kicker em{width:20px}
+  #garagePanel #funds{display:inline-block;vertical-align:middle;margin:0 0 0 14px;font-size:clamp(18px,4.5dvh,25px)}
+  #record{font-size:11px;letter-spacing:.05em;margin-top:3px;margin-right:42px}
+  #garageExit{right:10px;top:9px;width:38px;height:38px}
+  #garagePanel h3{font-size:13px;margin:clamp(6px,2dvh,14px) 0 5px}
+  #models{grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+  #models button:last-child{grid-column:auto;display:block}
+  #kits{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+  #garagePanel :is(#models,#kits) button{padding:5px 1px;text-align:center;font-size:clamp(11px,1.55vw,14px);min-height:clamp(41px,11dvh,57px)}
+  #garagePanel small{font-size:clamp(9px,1.13vw,11px);letter-spacing:0;margin-top:2px}
+  #garagePanel p{font-size:13px;margin-top:8px;line-height:1.35}
+  #garagePanel .go{height:clamp(42px,11dvh,55px);margin-top:10px;font-size:16px}
+  #info,#account{padding:18px 22px}
+  #info{width:min(90vw,720px)}
+  #info .kicker,#account .kicker{display:none}
+  #info h2,#account h2{font-size:24px;margin:0 40px 12px 0}
+  #dismiss{right:10px;top:10px}
+  #choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:7px}
+  #choices p{grid-column:1/-1}
+  #choices button{margin:0;font-size:15px;padding:10px;white-space:normal}
+  #choices button span{line-height:1.3}
+  #info p,#account p{font-size:14px;line-height:1.4;margin-top:8px}
+  #info .go,#account .go{margin-top:12px;height:44px;font-size:16px}
+  #account .field{height:44px;font-size:16px;margin-top:12px!important}
+  #account .cancel,#account .clear{padding:10px 0 3px}
+  #guide .commands{gap:6px;margin:10px 0;padding:10px 0}
+}
+@media (orientation:landscape) and (max-height:700px) {
+  header{left:var(--home-left);right:var(--home-right);top:var(--home-top)}
+  footer,.maker span,.intro .kicker,.intro p{display:none}
+  #lobby {
+    --form-width:clamp(248px,36vw,360px);
+    inset:calc(var(--home-top) + 46px) auto var(--home-floor) max(var(--home-left),4.2vw);
+    padding:0;gap:3.2dvh
+  }
+  #lobby h1{width:var(--form-width);height:min(14dvh,6.25vw);margin:0}
+  #launch{width:var(--form-width)}
+  #choosers button{min-height:44px;padding:5px 22px 5px 9px}
+  #choosers svg{right:5px}
+  #mode b,#stage b{font-size:clamp(12px,1.62vw,15px)}
+  #play{height:clamp(44px,12dvh,58px)}
+  #rewards{right:var(--home-right);bottom:max(var(--home-floor),4dvh)}
+  #rewards #garage,#rewards .icon{height:48px}
+  #rewards .icon{width:48px}
+  #rewards #garage{font-size:13px;padding:9px 13px;gap:9px}
+  body:not(.playing) #notice{bottom:auto;top:calc(var(--home-top) + 48px);left:auto;right:var(--home-right);max-width:43vw;transform:none;font-size:13px;padding:9px 12px}
+}
+@media (orientation:landscape) and (max-height:560px) {
+  .tools{gap:7px}
+  .tools .icon{width:41px;height:41px}
+  #online{margin-right:7px;gap:7px;font-size:10px;letter-spacing:.08em}
+  #lobby{top:calc(var(--home-top) + 42px);gap:clamp(10px,3dvh,18px)}
+  #launch label,#paletteLabel{display:none}
+  #launch .field{height:clamp(38px,10.7dvh,48px);padding-left:11px;gap:9px}
+  #launch .field input{font-size:16px}
+  #random{width:42px}
+  #colors{margin-top:3.5dvh;gap:9px}
+  #colors button{height:clamp(25px,7.6dvh,36px)}
+  #choosers{margin-top:3.5dvh;gap:6px}
+  #choosers button{min-height:clamp(39px,11dvh,48px)}
+  #play{margin-top:2.3dvh;font-size:clamp(16px,2vw,19px)}
+  #launch .links{margin-top:2px;gap:14px}
+  #launch .links button{min-height:36px;gap:7px;font-size:13px}
+  #rewards{gap:8px}
+  #rewards #garage,#rewards .icon{height:44px}
+  #rewards .icon{width:44px}
+  #rewards #garage{font-size:12px;padding:7px 11px;gap:8px}
+}
+@media (orientation:landscape) and (max-height:430px) {
+  #garagePanel{padding:11px 12px}
+  #garagePanel h3{margin:6px 0 4px;font-size:12px}
+  #garagePanel p,#garagePanel #specs{font-size:12px;line-height:1.3;margin-top:6px}
+  #garagePanel .go{margin-top:7px}
+}
+@media (orientation:landscape) and (max-height:350px) {
+  #lobby{gap:7px;top:calc(var(--home-top) + 37px)}
+  #lobby h1{height:11.5dvh}
+  #colors,#choosers{margin-top:10px}
+  #launch .field,#choosers button,.tools .icon{height:36px;min-height:36px}
+  #play{height:38px;margin-top:6px}
+  #launch .links button{min-height:32px}
+  #garagePanel{padding:7px 10px}
+  #garagePanel h3{margin:4px 0 3px}
+  #garagePanel p,#garagePanel #specs{margin-top:4px}
+  #garagePanel .go{height:38px;margin-top:5px}
+}
+@media (orientation:landscape) and (max-height:320px) {
+  #garagePanel :is(#models,#kits) button{min-height:36px;padding-block:3px}
+  #garagePanel p,#garagePanel #specs{line-height:1.18}
+  #rewards #garage,#rewards .icon{height:39px}
+}
+@media (orientation:landscape) and (max-height:295px) {
+  #lobby{top:calc(var(--home-top) + 37px);width:calc(var(--form-width) + 15px);padding:3px 6px;overflow-y:auto;justify-content:flex-start;pointer-events:auto}
+  #lobby .intro{display:none}
+}
+@media (orientation:landscape) and (min-height:781px) {
+  #garagePanel #funds{margin-right:48px}
+}

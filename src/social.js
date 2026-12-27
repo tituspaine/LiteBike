@@ -1,36 +1,78 @@
 // The arena only forwards invitations and SDP to an explicitly selected pilot.
 // No label, contact key, message or media track goes into a game packet.
 const style = `
-#crew {padding:23px;width:min(94vw,440px);overflow:auto;overscroll-behavior:contain;max-height:91dvh}
+#crew {
+  padding:18px;width:min(94vw,440px);overflow:auto;overscroll-behavior:contain;max-height:91dvh;
+  background:radial-gradient(ellipse at 95% -25%,#36235755,transparent 60%),#0f101ffb;
+  scrollbar-color:#454563 transparent;scrollbar-width:thin
+}
 #crew :is(input,button) {font-size:15px;min-height:41px}
-#crew input {background:#0606169c;padding:9px;border-radius:5px;width:0;flex:1;border:1px solid #ffffff33;user-select:text;-webkit-user-select:text}
-#crew .row {display:flex;gap:8px;align-items:center;margin-top:11px}
+#crew input {font-size:16px;background:#0606169c;padding:9px;border-radius:6px;width:0;min-width:0;flex:1;border:1px solid #ffffff33;user-select:text;-webkit-user-select:text}
+#crew input:focus {outline:2px solid var(--lime);outline-offset:0}
+#crew .row {display:flex;gap:8px;align-items:center;margin-top:10px}
+#crew .row:first-child {margin-top:0}
 #crew .grow {flex:1;min-width:0;overflow-wrap:anywhere}
-#crew h2 {font-size:23px;margin:0}
-#crew .eyebrow {font:700 12px var(--ui);letter-spacing:.11em;color:var(--lime);margin:13px 0 6px}
-#crew p {margin:9px 0 0;font-size:14px;line-height:1.42}
+#crew h2 {font-size:23px;margin:0;overflow-wrap:anywhere}
+#crew .row:first-child h2:before {content:'';display:inline-block;width:5px;height:.8em;margin-right:10px;transform:skewX(-15deg);background:var(--lime)}
+#crew .eyebrow {font:700 11px var(--ui);letter-spacing:.11em;color:var(--lime);margin:13px 0 6px}
+#crew p {margin:9px 0 0;font-size:14px;line-height:1.42;overflow-wrap:anywhere}
 #crew .hint {font-size:13px;color:var(--muted)}
-#crew button {padding:7px 12px;border-radius:6px;background:#27283d;color:#e3ddfa}
-#crew button.ok {background:var(--lime);color:#070814}
-#crew button.end {color:#ffaea8}
-#crew button:hover {filter:brightness(1.18)}
-#crew .log {height:min(25dvh,220px);overflow:auto;background:#080812;border-radius:8px;user-select:text;-webkit-user-select:text;padding:10px;margin-top:14px;overscroll-behavior:contain}
-#crew .log p {overflow-wrap:anywhere;margin:0 0 7px;white-space:pre-wrap}
-#crew .log span {color:var(--lime);font:700 11px var(--ui);letter-spacing:.06em;margin-right:7px}
+#crew button {padding:7px 12px;border-radius:7px;background:#23243d;color:#f0edff;border:1px solid #ffffff1c}
+#crew button.ok {background:var(--lime);color:#070814;font-weight:700}
+#crew button.end {color:#ffaea8;background:#371f30}
+#crew button:hover {filter:brightness(1.18);border-color:#fff5}
+#crew .log {height:min(27dvh,250px);overflow:auto;background:#080812a8;border:1px solid #ffffff17;border-radius:9px;user-select:text;-webkit-user-select:text;padding:10px;margin-top:14px;overscroll-behavior:contain;scrollbar-width:thin}
+#crew .log p {overflow-wrap:anywhere;margin:0 0 7px;white-space:pre-wrap;width:fit-content;max-width:92%;padding:5px 9px;background:#22253a;border-radius:4px 10px 10px;color:#f3f5ff}
+#crew .log p.mine {margin-left:auto;background:#29352a;border-radius:10px 4px 10px 10px}
+#crew .log p.hint {margin:auto;background:none}
+#crew .log span {color:#b8bbff;font:700 10px var(--ui);letter-spacing:.06em;margin-right:7px}
+#crew .log .mine span {color:var(--lime)}
 #crew .row+.row {margin-top:7px}
-#crew .compact {padding:4px 8px;font-size:13px}
+#crew .compact {padding:4px 9px;font-size:13px}
 #crew .warning {color:#ffd298}
-#crew .riders {max-height:25dvh;overflow:auto;overscroll-behavior:contain}
-#crew .voice {display:grid;grid-template-columns:1fr 1fr auto;gap:6px}
+#crew .warning:empty {display:none}
+#crew .riders {max-height:25dvh;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;margin-top:8px}
+#crew .riders .row {margin:0;padding:5px 0;border-bottom:1px solid #ffffff18;min-height:32px;font:600 14px var(--ui)}
+#crew .riders small {display:block;font:500 12px Space,sans-serif;color:var(--muted);margin-top:3px;letter-spacing:.04em}
+#crew .voice {display:grid;grid-template-columns:1fr 1fr auto;gap:5px}
 #crew .voice button {font-size:14px;padding:5px 6px}
+#crew .side {display:flex;flex:1;justify-content:center;align-items:center}
+#crew .side:first-child:not(.ok) {color:#23e3ff}
+#crew .side:last-child:not(.ok) {color:#ff7594}
+#crew .empty {padding:15px;border:1px dashed #fff3;border-radius:8px;color:#d8d9f0}
 #crewBadge {position:fixed;z-index:5;top:max(env(safe-area-inset-top),78px);left:50%;transform:translateX(-50%);background:#0f0c22ef;color:var(--lime);padding:9px 14px;border:1px solid #b4e6807a;font:700 12px var(--ui);border-radius:8px;max-width:80vw;overflow:hidden;text-overflow:ellipsis}
-@media(max-height:450px){#crewBadge{top:56px}}
+@media(min-width:600px) and (orientation:landscape) {
+  #crew.wide {width:min(94vw,760px)}
+  #crew .columns {display:grid;grid-template-columns:1fr 1.22fr;gap:18px;margin-top:12px}
+  #crew .columns>div {min-width:0}
+  #crew .columns>div+div {border-left:1px solid #ffffff20;padding-left:18px}
+  #crew .columns>div>:first-child {margin-top:0}
+  #crew .log {height:min(36dvh,295px)}
+  #crew .riders {max-height:min(44dvh,320px)}
+}
+@media(max-height:500px) and (orientation:landscape) {
+  #crew {padding:12px 15px;max-height:96dvh}
+  #crew h2 {font-size:20px}
+  #crew .row {gap:6px;margin-top:7px}
+  #crew .columns {margin-top:8px;gap:12px}
+  #crew .columns>div+div {padding-left:12px}
+  #crew button {font-size:14px;padding:5px 8px}
+  #crew :is(input,button) {min-height:37px}
+  #crew p {line-height:1.3;margin-top:6px}
+  #crew .hint {font-size:12px}
+  #crew .log {height:clamp(85px,31dvh,155px)}
+  #crew .riders {max-height:35dvh}
+  #crew .voice button {font-size:13px}
+  #crewBadge{top:56px}
+}
 `
 const encode = buf => btoa(String.fromCharCode(...new Uint8Array(buf)))
 const decode = s => Uint8Array.from(atob(s), c=>c.charCodeAt(0))
 const keyMode={name:'ECDSA',namedCurve:'P-256'}
 const signMode={name:'ECDSA',hash:'SHA-256'}
 const random = () => encode(crypto.getRandomValues(new Uint8Array(18)))
+const newChatKey = () => encode(crypto.getRandomValues(new Uint8Array(32)))
+const validChatKey = key => typeof key==='string' && /^[a-zA-Z0-9+/]{43}=$/.test(key) && encode(decode(key))===key
 const message = (...args) => new TextEncoder().encode(JSON.stringify(['lightbike-crew-v1',...args]))
 const unavailable='Direct link failed. Some networks block peer connections. Try a different network.'
 const fp = desc => desc.sdp.match(/^a=fingerprint:sha-256 ([A-Fa-f0-9:]+)/m)?.[1]?.toUpperCase()
@@ -50,6 +92,13 @@ const row = (...items) => {
   const r=el('div','','row')
   r.append(...items)
   return r
+}
+const columns = root => {
+  const wrap=el('div','','columns'), left=el('div'), right=el('div')
+  root.classList.add('wide')
+  wrap.append(left,right)
+  root.append(wrap)
+  return [left,right]
 }
 const input = (label,max) => {
   const node=el('input')
@@ -76,7 +125,13 @@ export class Social {
     this.save=save
     this.notify=notify
     this.friends=profile.contacts ||= []
+    this.ignored=new Set()
     this.available=!!(window.RTCPeerConnection && crypto.subtle)
+    const c=profile.clan
+    if(c && c.owner===c.me && !validChatKey(c.chatKey)) {
+      c.chatKey=newChatKey()
+      this.clanChanged()
+    }
     this.people=[]
     this.dialog=el('dialog')
     this.dialog.id='crew'
@@ -98,7 +153,7 @@ export class Social {
   }
   update(frame) {
     const me=frame.online && frame.me
-    const peers=me?frame.players.filter(p=>!p.bot&&p!==me).sort((a,b)=>a.id-b.id):[]
+    const peers=me?frame.players.filter(p=>!p.bot&&p.id!==me.id).sort((a,b)=>a.id-b.id):[]
     const changed=this.me?.id!==me?.id || this.people.length!==peers.length || peers.some((p,i)=>p.id!==this.people[i]?.id)
     const ended=this.s && (!me || this.me?.id!==me.id || !peers.some(p=>p.id===this.s.peer.id))
     this.me=me
@@ -108,6 +163,8 @@ export class Social {
   }
   open() {
     this.unread=0
+    this.clanPage=false
+    this.dialog.setAttribute('aria-label','Friends and chat')
     this.render()
     if(!this.dialog.open) this.dialog.showModal()
     this.badge()
@@ -152,6 +209,10 @@ export class Social {
     if(reason && !this.dialog.open) this.notify(reason)
     this.render()
   }
+  ignore(s) {
+    this.ignored.add(s.peer.id)
+    this.finish('Invites from '+s.peer.alias+' muted for this heat.')
+  }
   phase(s,phase,limit=22000) {
     this.history=null
     this.s=s
@@ -170,14 +231,14 @@ export class Social {
     if(!this.available || !p || typeof p.token!=='string'|| !/^[a-zA-Z0-9+/]{24}$/.test(p.token)) return
     if(p.type==='ask') {
       const peer=this.people.find(r=>r.id===from)
-      if(!peer || this.s || this.profile.noInvites || Date.now()<this.cooldown) return
+      if(!peer || this.s || this.profile.noInvites || this.ignored.has(from) || Date.now()<this.cooldown) return
       this.cooldown=Date.now()+5000
       this.phase({token:p.token,peer},'invite',30000)
       return
     }
     const s=this.s
     if(!s || s.token!==p.token || from!==s.peer.id) return
-    if(p.type==='end') return this.finish(s.phase==='connecting'?unavailable:'The other rider closed the link.',false)
+    if(p.type==='end') return this.finish(s.phase==='connecting'?unavailable:s.phase==='waiting'?'Invite declined.':'The other rider closed the link.',false)
     if(p.type==='ok' && s.phase==='waiting') return this.connect(s,true)
     if(p.type==='sdp' && s.phase==='connecting' && !s.gotSDP && typeof p.sdp==='string') {
       s.gotSDP=true
@@ -303,10 +364,11 @@ export class Social {
     if(s.track) return this.mute(s)
     if(s.busy||this.s!==s) return
     s.busy=true
+    const request=s.request={}
     try {
       const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false})
       const track=stream.getAudioTracks()[0]
-      if(this.s!==s||document.hidden) {track.stop();return}
+      if(this.s!==s||document.hidden||request!==s.request) {track.stop();return}
       s.track=track
       track.onended=()=>this.mute(s)
       await s.sender.replaceTrack(track)
@@ -316,6 +378,7 @@ export class Social {
     } finally {s.busy=false; this.voice(s)}
   }
   mute(s) {
+    s.request=null
     if(s.track) {
       s.track.stop()
       s.track=null
@@ -323,12 +386,24 @@ export class Social {
     }
     this.voice(s)
   }
+  isAudible() {
+    return !!(this.s?.track || this.s?.sound || this.s?.request)
+  }
+  silence() {
+    const s=this.s
+    if(!s)return
+    if(s.audio)s.audio.muted=true
+    s.sound=false
+    this.mute(s)
+  }
   voice(s) {
     if(this.s!==s || !this.micButton) return
     this.micButton.textContent=s.track?'Mic on':'Mic off'
     this.micButton.className=s.track?'ok':''
+    this.micButton.setAttribute('aria-pressed',!!s.track)
     this.hearButton.textContent=s.sound?'Voice on':'Listen'
     this.hearButton.className=s.sound?'ok':''
+    this.hearButton.setAttribute('aria-pressed',!!s.sound)
     this.badge()
   }
   feedback(msg) {
@@ -339,13 +414,13 @@ export class Social {
     s.log.push({mine,text})
     if(s.log.length>30) s.log.shift()
     if(s.friend) this.save()
-    if(this.dialog.open) this.logs(s.log)
-    else if(!mine) {this.unread=(this.unread||0)+1;this.badge()}
+    if(this.dialog.open && !this.clanPage) this.logs(s.log)
+    else if(!mine && !s.friend?.quiet) {this.unread=(this.unread||0)+1;this.badge()}
   }
   logs(messages) {
     this.log.replaceChildren()
     for(const m of messages) {
-      const p=el('p')
+      const p=el('p','',m.mine?'mine':'')
       p.append(el('span',m.mine?'YOU':'THEM'),document.createTextNode(m.text))
       this.log.append(p)
     }
@@ -354,6 +429,24 @@ export class Social {
   }
   // Clan records never enter game signaling. The authenticated direct channel
   // identifies the founder. Only that peer can replace another device's roster.
+  clanChanged() {
+    this.save()
+    window.dispatchEvent(new Event('clanchange'))
+  }
+  syncRoster(s,c) {
+    if(!s?.mutual || c.owner!==c.me || !c.roster.includes(s.mark))return
+    this.direct(s,'roster',{id:c.id,roster:c.roster,chatKey:c.chatKey})
+  }
+  removeMember(c,mark) {
+    if(this.profile.clan!==c || c.me!==c.owner || mark===c.me || !c.roster.includes(mark))return
+    c.roster=c.roster.filter(k=>k!==mark)
+    c.chatKey=newChatKey()
+    this.clanChanged()
+    if(this.s?.mutual) {
+      if(this.s.mark===mark) this.direct(this.s,'gone',{id:c.id})
+      else this.syncRoster(this.s,c)
+    }
+  }
   async openClan() {
     this.clanPage=true
     this.dialog.setAttribute('aria-label','Bike clans')
@@ -366,9 +459,10 @@ export class Social {
     root.replaceChildren(row(el('h2','Bike clans','grow'),btn('Close',()=>this.close(),'compact')))
     this.msg=el('p','','warning')
     root.append(this.msg)
+    const [left,right]=columns(root)
     if(!c) {
       const unlocked=Number(p.level)>=3
-      root.append(el('div','LEVEL '+(p.level||1)+'  /  '+(unlocked?'FOUNDER ACCESS':'FOUNDER AT LEVEL 3'),'eyebrow'))
+      left.append(el('div','LEVEL '+(p.level||1)+'  /  '+(unlocked?'FOUNDER ACCESS':'FOUNDER AT LEVEL 3'),'eyebrow'))
       if(unlocked && this.available) {
         const name=input('Clan name',22)
         const create=btn('Create',async()=>{
@@ -378,42 +472,57 @@ export class Social {
           try {
             const mark=await riderMark((await this.keys()).pub)
             if(!this.dialog.open||p.clan) return
-            p.clan={id:random(),name:label,me:mark,owner:mark,roster:[mark]}
-            this.save()
+            p.clan={id:random(),name:label,me:mark,owner:mark,roster:[mark],chatKey:newChatKey()}
+            this.clanChanged()
             this.render()
           } catch {this.feedback('Unable to create a clan on this device.')}
           finally {create.disabled=false}
         },'ok')
-        root.append(row(name,create))
-      } else root.append(el('p',this.available?'Reach level 3 to create your own clan. You can join a friend’s clan at any level.':'Clans need a secure browser with direct connections.'))
-      root.append(el('p','To join, enter the same live mode as a founder. Open Friends & chat, connect directly and both tap Add friend. The founder can then send an invite.'))
+        left.append(row(name,create))
+      } else left.append(el('p',this.available?'Reach level 3 to create your own clan. You can join a friend’s clan at any level.':'Clans need a secure browser with direct connections.'))
+      left.append(el('p','Meet a founder in a live heat. Connect in Friends & chat and both tap Add friend. They can then invite you.'))
     } else {
       const leader=c.me===c.owner
-      root.append(el('div',leader?'FOUNDER':'MEMBER','eyebrow'),el('h2',c.name),
+      left.append(el('div',leader?'FOUNDER':'MEMBER','eyebrow'),el('h2',c.name),
         el('p',leader?'Invite riders in a live heat. Connect in Friends & chat and both tap Add friend.':'Reconnect to your founder in Friends & chat to refresh your roster.'))
-      root.append(el('div','ROSTER  /  '+c.roster.length+' OF 24','eyebrow'))
+      right.append(el('div','ROSTER  /  '+c.roster.length+' OF 24','eyebrow'))
       const roster=el('div','','riders')
       for(const mark of c.roster) {
         const label=mark===c.me?'You':this.friends.find(f=>f.mark===mark)?.label||'Rider'
-        roster.append(row(el('span',label+'  ·  '+mark.slice(0,6),'grow'),el('span',mark===c.owner?'Founder':'Member','hint')))
+        const item=row(el('span',label+'  ·  '+mark.slice(0,6),'grow'),el('span',mark===c.owner?'Founder':'Member','hint'))
+        if(leader&&mark!==c.me) {
+          const remove=btn('Remove',()=>{
+            if(!remove.dataset.confirm){remove.dataset.confirm='1';remove.textContent='Confirm?';return}
+            this.removeMember(c,mark)
+            this.render()
+            this.feedback('Rider removed. Reconnect with each remaining rider to update their chat key.')
+          },'end compact')
+          item.append(remove)
+        }
+        roster.append(item)
       }
-      root.append(roster,el('p','Only clan names and rider tags sync directly with the founder. Offline copies update on reconnect.','hint'))
+      right.append(roster,el('p',leader?'Removing a rider changes the chat key. Connect directly to each remaining member to update it.':'The roster and private chat key sync on direct connections with the founder.','hint'))
       const leave=btn(leader?'Disband clan':'Leave clan',()=>{
         if(!leave.dataset.confirm){leave.dataset.confirm='1';leave.textContent='Confirm '+(leader?'disband':'leave');return}
+        if(this.s?.mutual && c.roster.includes(this.s.mark)) {
+          if(leader)this.direct(this.s,'gone',{id:c.id})
+          else if(this.s.mark===c.owner)this.direct(this.s,'left',{id:c.id})
+        }
         delete p.clan
-        this.save()
+        this.clanChanged()
         this.render()
       },'end')
-      root.append(row(leave))
+      left.append(row(leave))
     }
-    root.append(el('div','CLAN WAR  /  PUBLIC TEAMS','eyebrow'),
+    const war=c?left:right
+    war.append(el('div','CLAN WAR  /  PUBLIC TEAMS','eyebrow'),
       el('p','Choose a side with friends, then each select Clan War and that side in the lobby. Send a team invite from direct chat.','hint'))
     const sides=[1,2].map(side=>btn(warTeam(side),()=>{
       p.warSide=side
       this.save()
-      sides.forEach((b,i)=>b.className=i+1===side?'ok':'')
-    },p.warSide===side?'ok':''))
-    root.append(row(...sides))
+      sides.forEach((b,i)=>b.classList.toggle('ok',i+1===side))
+    },p.warSide===side?'side ok':'side'))
+    war.append(row(...sides))
   }
   direct(s,action,fields={}) {
     if(this.s!==s || !s.friend || s.dc.readyState!=='open' || s.dc.bufferedAmount>65536) return false
@@ -458,28 +567,26 @@ export class Social {
       case 'accept':
         if(!founder||s.invited!==id||c.roster.length>=24) {this.direct(s,'gone',{id});return}
         s.invited=null
-        if(!c.roster.includes(s.mark)) {c.roster.push(s.mark);this.save()}
-        this.direct(s,'roster',{id,roster:c.roster})
+        if(!c.roster.includes(s.mark)) {c.roster.push(s.mark);this.clanChanged()}
+        this.syncRoster(s,c)
         this.record(s,false,'Joined '+c.name)
         break
       case 'check':
         this.direct(s,member?'member':'left',{id})
         break
       case 'member':
-        if(founder&&c.roster.includes(s.mark)) this.direct(s,'roster',{id,roster:c.roster})
+        if(founder&&c.roster.includes(s.mark)) this.syncRoster(s,c)
         else this.direct(s,'gone',{id})
         return
       case 'left':
         if(!founder||!c.roster.includes(s.mark))return
-        c.roster=c.roster.filter(k=>k!==s.mark)
-        this.save()
-        this.feedback('A rider left '+c.name+'.')
+        this.removeMember(c,s.mark)
+        this.feedback('A rider left '+c.name+'. Reconnect with remaining members to update chat keys.')
         break
       case 'gone':
         if(!member&&s.joining?.id!==id)return
-        if(member) delete p.clan
+        if(member) {delete p.clan;this.clanChanged()}
         s.joining=null
-        this.save()
         this.feedback('This membership is no longer active.')
         break
       case 'roster': {
@@ -487,9 +594,10 @@ export class Social {
         const a=m.roster
         if(!Array.isArray(a)||a.length>24||!a.includes(s.self)||a[0]!==s.mark||new Set(a).size!==a.length||
           a.some(k=>typeof k!=='string'||!/^[A-F0-9]{16}$/.test(k))) return
-        p.clan={id,name:member?c.name:s.joining.name,me:s.self,owner:s.mark,roster:a}
+        if(!validChatKey(m.chatKey)) return this.feedback('Ask the founder to update their game and reconnect.')
+        p.clan={...(member?c:{}),id,name:member?c.name:s.joining.name,me:s.self,owner:s.mark,roster:a,chatKey:m.chatKey}
         s.joining=null
-        this.save()
+        this.clanChanged()
         if(!member) this.record(s,true,'Joined '+p.clan.name)
         break
       }
@@ -499,7 +607,9 @@ export class Social {
   }
   connectionTools(s) {
     const node=this.crewActions
-    if(!node||this.s!==s) return
+    if(this.s!==s) return
+    if(this.clanPage) {this.clanPanel(this.dialog);return}
+    if(!node) return
     node.replaceChildren()
     if(!s.mutual) {
       node.append(el('p','Both riders must add each other to unlock clan invites.','hint'))
@@ -543,18 +653,39 @@ export class Social {
       },'compact'))))
     }
   }
+  quietButton(f) {
+    const toggle=btn('',()=>{
+      f.quiet=!f.quiet
+      this.save()
+      if(f.quiet)this.silence()
+      label()
+    },'compact')
+    const label=()=>{
+      toggle.textContent=f.quiet?'Unmute alerts':'Mute alerts'
+      toggle.setAttribute('aria-pressed',!!f.quiet)
+    }
+    label()
+    return toggle
+  }
   listRiders() {
-    if(!this.list || !this.status) return
+    if(!this.list || !this.status || this.clanPage) return
     this.status.textContent=!this.available?'Direct chat needs WebRTC and a secure connection.':!this.me?'Join a live heat to connect with other people.':'Your arena ID is '+this.me.alias+'. '+(this.people.length?'Invite one rider at a time.':'Waiting for another human rider.')
     this.list.replaceChildren()
     if(!this.available) return
     const term=this.filter?.value.trim().toLowerCase()||''
-    for(const p of this.people.filter(p=>p.alias.toLowerCase().includes(term)).slice(0,40))
-      this.list.append(row(el('span',p.alias,'grow'),btn('Invite',()=>this.invite(p),'ok')))
+    const matches=this.people.filter(p=>p.alias.toLowerCase().includes(term))
+    for(const p of matches.slice(0,40)){
+      const unmute=btn('Unmute',()=>{this.ignored.delete(p.id);this.listRiders()})
+      this.list.append(row(el('span',p.alias,'grow'),this.ignored.has(p.id)?unmute:btn('Invite',()=>this.invite(p),'ok')))
+    }
+    if(matches.length>40)this.list.append(el('p','Showing 40 of '+matches.length+'. Enter a pilot number to narrow the list.','hint'))
+    if(!matches.length&&term)this.list.append(el('p','No pilots match that number.','hint'))
   }
   render() {
     this.badge()
     const root=this.dialog
+    root.classList.remove('wide')
+    root.scrollTop=0
     if(this.clanPage) return this.clanPanel(root)
     root.replaceChildren(row(el('h2','Friends & chat','grow'),btn('Close',()=>this.close(),'compact')))
     this.msg=el('p','','warning')
@@ -574,41 +705,60 @@ export class Social {
           this.history=null
           this.render()
         },'end')
-        root.append(row(btn('Back',()=>{this.history=null;this.render()}),forget))
+        const clear=btn('Clear chat',()=>{
+          if(!clear.dataset.confirm) {clear.dataset.confirm='1';clear.textContent='Confirm clear?';return}
+          f.log=[]
+          this.save()
+          this.render()
+        },'compact')
+        root.append(row(btn('Back',()=>{this.history=null;this.render()}),forget),row(this.quietButton(f),clear))
+        queueMicrotask(()=>this.log.scrollTop=this.log.scrollHeight)
         return
       }
       this.msg.textContent=this.note||''
+      const [arena,saved]=columns(root)
+      arena.append(el('div',this.game?'LIVE RIDERS':'DIRECT CONNECTIONS','eyebrow'))
       this.status=el('p')
       this.filter=input('Find a pilot number',20)
       this.filter.oninput=()=>this.listRiders()
       this.list=el('div','','riders')
       const invites=btn('',()=>{this.profile.noInvites=!this.profile.noInvites;this.save();label()},'compact')
-      const label=()=>{invites.textContent=this.profile.noInvites?'Invites off':'Invites on'}
-      label()
-      root.append(this.status,row(this.filter,invites),this.list)
-      this.listRiders()
-      root.append(el('p','Connecting shares your network address with that rider and uses Cloudflare STUN for discovery. Messages and audio travel directly between devices.','hint'))
-      if(this.friends.length) {
-        root.append(el('div','SAVED HERE','eyebrow'),el('p','Invite their current pilot number to reconnect. This device checks their key.','hint'))
-        for(const friend of this.friends)
-          root.append(row(el('span',friend.label,'grow'),btn('History',()=>{this.history=friend;this.render()},'compact')))
+      const label=()=>{
+        invites.textContent=this.profile.noInvites?'Invites off':'Invites on'
+        invites.setAttribute('aria-pressed',!this.profile.noInvites)
       }
+      label()
+      arena.append(this.status,this.game?row(this.filter,invites):row(invites),this.list)
+      this.listRiders()
+      arena.append(el('p','Direct chat shares your network address with the rider. Cloudflare STUN helps you connect. Text and voice travel between devices.','hint'))
+      saved.append(el('div','SAVED FRIENDS  /  '+this.friends.length,'eyebrow'))
+      if(this.friends.length) {
+        saved.append(el('p','Invite a friend’s current pilot number to reconnect. This browser checks their key.','hint'))
+        const list=el('div','','riders')
+        for(const friend of this.friends) {
+          const name=el('span',friend.label,'grow')
+          name.append(el('small',friend.quiet?'Muted':friend.log.length+' saved messages'))
+          list.append(row(name,btn('History',()=>{this.history=friend;this.render()},'compact')))
+        }
+        saved.append(list)
+      } else saved.append(el('p','Add a rider in direct chat to save them here. Your last 30 messages with each friend stay on this device.','empty'))
       return
     }
     const alias=s.peer.alias
     if(s.phase==='invite') {
       root.append(el('p',alias+' invited you to a direct chat.'),el('p','Accepting shares your network address with this rider and uses Cloudflare STUN for discovery. Text and voice run directly between devices. Your microphone starts off.','hint'),
-        row(btn('Accept',()=>this.connect(s,false),'ok'),btn('Decline',()=>this.finish())))
+        row(btn('Accept',()=>this.connect(s,false),'ok'),btn('Decline',()=>this.finish()),btn('Mute pilot',()=>this.ignore(s),'end compact')))
       return
     }
     if(s.phase!=='connected') {
       root.append(el('p',(s.phase==='waiting'?'Waiting for ':'Connecting to ')+alias+'…'),row(btn('Cancel',()=>this.finish())))
       return
     }
-    root.append(el('div',s.friend?'SAVED FRIEND  /  '+alias:'DIRECT  /  '+alias,'eyebrow'))
+    const [peer,chat]=columns(root)
+    peer.append(el('div',s.friend?'SAVED FRIEND  /  '+alias:'DIRECT  /  '+alias,'eyebrow'))
     const nickname=input('Local nickname',22)
     nickname.value=s.friend?.label||alias
-    root.append(row(nickname,btn(s.friend?'Rename':'Add friend',()=>{
+    peer.append(row(nickname,btn(s.friend?'Rename':'Add friend',()=>{
       if(!s.friend) {
         if(this.friends.length>=40) return this.feedback('Remove a saved friend to make room.')
         s.friend={key:s.pub,log:s.log}
@@ -620,12 +770,15 @@ export class Social {
       this.render()
     })))
     this.crewActions=el('div')
-    root.append(this.crewActions)
+    peer.append(this.crewActions)
+    if(s.friend)peer.append(row(this.quietButton(s.friend)))
+    peer.append(el('p',s.friend?'Last 30 messages saved on this device.':'Add this rider to save your last 30 messages on this device.','hint'))
     this.connectionTools(s)
     this.log=el('div','','log')
     this.log.setAttribute('role','log')
-    root.append(this.log)
+    chat.append(this.log)
     this.logs(s.log)
+    queueMicrotask(()=>this.log.scrollTop=this.log.scrollHeight)
     const box=input('Direct message',280)
     const form=el('form','','row')
     form.style.width='100%'
@@ -647,8 +800,8 @@ export class Social {
     this.hearButton=btn('Listen',async()=>{
       if(s.sound) {s.audio.muted=true;s.sound=false}
       else {
-        try {s.audio.muted=false;await s.audio.play();s.sound=true}
-        catch {s.audio.muted=true;this.feedback('Unable to play audio. Try Listen again.')}
+        try {s.audio.muted=false;s.sound=true;await s.audio.play()}
+        catch {s.audio.muted=true;s.sound=false;if(this.s===s)this.feedback('Unable to play audio. Try Listen again.')}
       }
       this.voice(s)
     })
@@ -656,7 +809,7 @@ export class Social {
     this.hearButton.setAttribute('aria-description','Listen to the other rider or mute them')
     const controls=row(this.micButton,this.hearButton,btn('Disconnect',()=>this.finish(),'end'))
     controls.classList.add('voice')
-    root.append(form,controls,el('p','Mic and listening stay active while riding. Disconnect to end both. Save a friend to keep your last 30 messages here.','hint'))
+    chat.append(form,controls,el('p','Closing this panel keeps voice active. Disconnect to end the call.','hint'))
     this.voice(s)
   }
 }

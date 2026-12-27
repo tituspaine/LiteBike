@@ -12,55 +12,142 @@ const layer=document.querySelector('#overlay'), ctx=layer.getContext('2d')
 function fit(c,canvas,w,h,scale) {
   canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);c.setTransform(scale,0,0,scale,0,0)
 }
-// The whole visible trail field uses two dynamic buffers, one draw for glass
-// and one for the light it casts on the floor. No objects per corner.
-function ribbons(scene,ground){
-  const n=4096, pos=new Float32Array(n*12), attrib=new Float32Array(n*16), index=new Uint16Array(n*6), local=new Float32Array(n*8)
-  for(let i=0;i<n;i++){
-    const j=i*4; index.set([j,j+1,j+2,j+2,j+1,j+3],i*6)
-    local.set([0,0,1,0,0,1,1,1],8*i)
+// Every run of occupied cells becomes one instanced prism. The deck glow and
+// fence share a single uploaded buffer, even for long rounds with many turns.
+function fences(scene){
+  const capacity=24576, data=new Float32Array(capacity*8)
+  const runs=new T.InstancedInterleavedBuffer(data,8).setUsage(T.DynamicDrawUsage)
+  const endpoints=new T.InterleavedBufferAttribute(runs,4,0)
+  const color=new T.InterleavedBufferAttribute(runs,4,4)
+  const uniforms={clock:{value:0},player:{value:new T.Vector2()},overhead:{value:0}}
+  function build(glow){
+    const geo=new T.InstancedBufferGeometry(), p=[], index=[]
+    function face(a,b,c,d){
+      const j=p.length/3
+      p.push(...a,...b,...c,...d)
+      index.push(j,j+1,j+2,j+2,j+1,j+3)
+    }
+    if(glow){
+      face([0,0,-1],[1,0,-1],[0,0,1],[1,0,1])
+    }else{
+      for(const side of [-1,1])face([0,0,side],[1,0,side],[0,1,side],[1,1,side])
+      face([0,1,-1],[1,1,-1],[0,1,1],[1,1,1])
+      for(const end of [0,1])face([end,0,-1],[end,0,1],[end,1,-1],[end,1,1])
+    }
+    geo.setIndex(index)
+    geo.setAttribute('position',new T.Float32BufferAttribute(p,3))
+    geo.setAttribute('segment',endpoints)
+    geo.setAttribute('paint',color)
+    const mat=new T.ShaderMaterial({
+      uniforms,depthWrite:!glow,side:T.DoubleSide,transparent:true,
+      blending:glow?T.AdditiveBlending:T.NormalBlending,
+      vertexShader:`
+        attribute vec4 segment,paint;
+        varying vec4 tint,v;
+        varying vec2 world;
+        uniform float overhead;
+        void main(){
+          vec2 delta=segment.zw-segment.xy;
+          vec2 axis=sign(delta);
+          vec2 perp=vec2(-axis.y,axis.x);
+          float halfWidth=${glow?'2.0':'mix(.115,.31,overhead)'};
+          world=mix(segment.xy,segment.zw,position.x) + perp*position.z*halfWidth;
+          vec4 mv=viewMatrix*vec4(world.x,.027+position.y*1.88,world.y,1.);
+          v=vec4(dot(world,axis),position.y,position.z,-mv.z);
+          tint=paint;
+          gl_Position=projectionMatrix*mv;
+        }`,
+      fragmentShader:`
+        uniform float clock,overhead;
+        uniform vec2 player;
+        varying vec4 tint,v;
+        varying vec2 world;
+        void main(){
+          float own=tint.a;
+          vec3 c=tint.rgb;
+          float u=v.x;
+          float y=v.y;
+          float across=abs(v.z);
+          float dist=v.w;
+          ${glow?`
+          // Bloom falls across the floor in two soft bands.
+          float glow=1.-across;
+          float reflection=.33+.1*sin(u*.7-clock*3.7)+.07*sin(across*100.+u*1.7);
+          gl_FragColor=vec4(c,reflection*glow*glow*(1.-smoothstep(26.,99.,dist)));
+          `:`
+          float proximity=1.-smoothstep(20.,82.,dist);
+          float dash=1.-smoothstep(.54,.60,fract(u*.48-clock*.39));
+          float trim=1.-smoothstep(.024,.063,abs(y-.78));
+          float glow=pow(abs(2.*y-1.),5.);
+          float edge=1.-smoothstep(.02,.047,min(y,1.-y));
+          float flare=pow(max(0.,sin(u*.92-clock*4.8)),14.);
+          float line=.063*step(.74,fract(y*24.));
+          float danger=step(.64,fract(u*.87-y*.8))*step(.22,y)*step(y,.48);
+          vec3 body=c*(.43+.23*y+.39*glow+line+flare*.18);
+          body+=mix(c*trim*.31+vec3(.98,.43,.18)*danger*.46,vec3(.84)*trim*dash,own)*proximity;
+          body+=mix(vec3(.5,.38,.33),vec3(.66),own)*edge;
+          if(y>.999) {
+            float inner=1.-smoothstep(.3,.65,across);
+            body=c*(.9+.13*flare)+vec3(mix(.37,.74*dash,own))*inner;
+          }
+          body=mix(body,vec3(.15,.10,.27),smoothstep(62.,340.,dist)*.6);
+          // Reveal the rider if an existing barrier sweeps between it and
+          // the chase camera during a corner. Forward hazards stay solid.
+          vec2 back=cameraPosition.xz-player;
+          back/=max(.001,length(back));
+          vec2 rel=world-player;
+          float aft=dot(back,rel);
+          float behind=smoothstep(.1,1.7,aft);
+          float sight=1.-smoothstep(.60,1.75,abs(dot(rel,vec2(-back.y,back.x))));
+          float fade=(1.-overhead)*behind*sight;
+          // Taper the wall down to the active rear emitter. Keep the wheel
+          // and the line of sight clear while the camera swings into place.
+          float drop=own*fade;
+          float height=mix(1.,.39,drop);
+          if(y>height+.002)discard;
+          body+=vec3(.4)*drop*step(height-.02,y);
+          gl_FragColor=vec4(body,(.87+.095*edge)*mix(1.,mix(.09,.64,own),fade));
+          `}
+        }`
+    })
+    mat.forceSinglePass=true
+    const obj=new T.Mesh(geo,mat)
+    obj.frustumCulled=false
+    obj.visible=false
+    obj.renderOrder=glow?-3:0
+    scene.add(obj)
+    return obj
   }
-  const geometry=new T.BufferGeometry(), p=new T.BufferAttribute(pos,3).setUsage(T.DynamicDrawUsage), a=new T.BufferAttribute(attrib,4).setUsage(T.DynamicDrawUsage)
-  geometry.setAttribute('position',p);geometry.setAttribute('paint',a);geometry.setAttribute('uv',new T.BufferAttribute(local,2));geometry.setIndex(new T.BufferAttribute(index,1))
-  const mat=new T.ShaderMaterial({uniforms:{clock:{value:0}},depthWrite:false,side:T.DoubleSide,transparent:true,blending:T.AdditiveBlending,
-    vertexShader:`attribute vec4 paint;varying vec4 tint;varying vec3 v;
-    void main(){vec4 mv=modelViewMatrix*vec4(position,1.);
-    v=vec3(uv.y,position.x+position.z,-mv.z);tint=paint;gl_Position=projectionMatrix*mv;}`,
-    fragmentShader:`uniform float clock;varying vec4 tint;varying vec3 v;
-    void main(){float f=tint.a*(1.-smoothstep(80.,290.,v.z));
-    ${ground?`float t=1.-abs(v.x*2.-1.); gl_FragColor=vec4(tint.rgb,f*.58*t*t*t);`:`
-    float rim=pow(abs(v.x*2.-1.),9.);
-    float scan=.055*step(.6,sin(v.x*103.));float spark=pow(max(0.,sin(v.y*.53-clock*7.)),18.);
-    vec3 col=tint.rgb*(.52+.32*v.x+.28*spark+scan)+rim*.65;
-    gl_FragColor=vec4(col,f*(.61+rim*.39));`}
-    }`})
-  mat.forceSinglePass=true
-  const mesh=new T.Mesh(geometry,mat);mesh.frustumCulled=false;mesh.visible=false;scene.add(mesh)
-  function fill(frame,clock) {
-    mesh.visible=!!frame
-    if (!frame) return
-    mat.uniforms.clock.value=clock
-    let count=0
-    for(const r of frame.trails){
-      const {x,z,life}=r
+  const wall=build(false), light=build(true)
+  const active=new Map()
+  return (f,t,overhead)=>{
+    wall.visible=light.visible=!!f
+    if(!f)return
+    uniforms.clock.value=reduced?0:t
+    uniforms.overhead.value=+overhead
+    uniforms.player.value.set(f.me.x,f.me.z)
+    active.clear()
+    for(const b of f.players)if(!b.dead&&!b.out)active.set(b.id,b)
+    let k=0
+    for(const r of f.trails){
+      const {x,z}=r
       let {x2,z2}=r
-      // Start the visible energy wall at the rear emitter. The simulation
-      // still tests every cell of the trail, even those beneath the bike.
-      if(r.id===frame.me.id && x2===frame.me.x && z2===frame.me.z){
+      const b=active.get(r.id)
+      if(b && x2===b.x && z2===b.z){
+        // The rear emitter lies 1.9 m behind the steering pivot.
         if(Math.abs(x2-x)+Math.abs(z2-z)<=1.9)continue
         x2-=Math.sign(x2-x)*1.9;z2-=Math.sign(z2-z)*1.9
       }
-      if(Math.abs((x+x2)/2-frame.me.x)>290+Math.abs(x-x2)/2|| Math.abs((z+z2)/2-frame.me.z)>290+Math.abs(z-z2)/2) continue
-      if(count===n)break
-      const i=count*12,j=count*16, dx=ground&&z!==z2?2.1:0,dz=ground&&x!==x2?2.1:0,h=ground?.022:1.65
-      pos.set([x-dx,.022,z-dz,x2-dx,.022,z2-dz,x+dx,h,z+dz,x2+dx,h,z2+dz],i)
-      const c=paints[r.color];for(let k=j;k<j+16;k+=4){attrib[k]=c.r;attrib[k+1]=c.g;attrib[k+2]=c.b;attrib[k+3]=life}
-      count++
+      if(x===x2&&z===z2)continue
+      if(k===data.length)break
+      const c=paints[r.color]
+      data[k++]=x;data[k++]=z;data[k++]=x2;data[k++]=z2
+      data[k++]=c.r;data[k++]=c.g;data[k++]=c.b;data[k++]=r.id===f.me.id?1:0
     }
-    geometry.setDrawRange(0,count*6);p.clearUpdateRanges();a.clearUpdateRanges()
-    if(count){p.addUpdateRange(0,count*12);a.addUpdateRange(0,count*16);p.needsUpdate=a.needsUpdate=true}
+    wall.geometry.instanceCount=light.geometry.instanceCount=k/8
+    runs.clearUpdateRanges()
+    if(k){runs.addUpdateRange(0,k);runs.needsUpdate=true}
   }
-  return fill
 }
 function shadow(){
   const c=document.createElement('canvas');c.width=c.height=128
@@ -85,7 +172,7 @@ export class Display{
     this.cycle=new T.Group()
     this.cycle.add(bike,shadow());scene.add(this.cycle)
     this.world.reflect(bike)
-    this.walls=ribbons(scene,false);this.glow=ribbons(scene,true)
+    this.walls=fences(scene)
     this.pool=[];this.debris=[];this.boost=0;this.shake=0;this.quality='Auto';this.limit=cheap?1.45:1.55
     this.track=false;this.tactical=false;this.resize()
   }
@@ -119,46 +206,59 @@ export class Display{
     c.projectionMatrix.elements[9]=mobile?-.226:.088
     c.projectionMatrixInverse.copy(c.projectionMatrix).invert()
     if(this.track){
-      this.track=false;this.walls(null);this.glow(null)
+      this.track=false;this.walls(null);cycle.visible=true;this.knockedOut=false
       for(const b of this.pool)b.visible=false
       this.debris.length=0;this.boost=0;this.shake=0
     }
   }
   race(f,dt,t){
     const {me:m}=f,{camera:c,cycle,bike,w,h}=this
-    const dir=-m.dir*PI/2, jump=!this.track||this.deaths!==m.deaths||Math.hypot(cycle.position.x-m.x,cycle.position.z-m.z)>32
+    const inactive=!!(m.dead||m.out)
+    const hold=inactive&&this.track
+    const dir=-m.dir*PI/2, jump=!this.track||this.knockedOut||this.deaths!==m.deaths||Math.hypot(cycle.position.x-m.x,cycle.position.z-m.z)>32
     this.track=true;this.deaths=m.deaths
-    if(jump){this.angle=dir;this.shake=0}
-    let delta=Math.atan2(Math.sin(dir-this.angle),Math.cos(dir-this.angle))
-    this.angle+=delta*(1-Math.exp(-dt*(reduced?80:19)))
-    this.boost+=((m.boost>0?1:0)-this.boost)*(1-Math.exp(-dt*10))
-    this.shake*=Math.exp(-dt*8)
-    cycle.position.set(m.x,0,m.z);cycle.rotation.y=dir
-    bike.rotation.z=reduced?0:cap(delta*.27,-.42,.42)
-    bike.userData.update?.(dt,m.speed,t)
-    const rush=m.speed/(m.boost>0?2:1)>45?1:0, back=7.9+this.boost*1.65+rush*.9
-    c.up.set(0,1,0)
-    if(this.tactical){
-      c.position.set(m.x,62,m.z+.001);c.lookAt(m.x,0,m.z)
-      c.fov=74
-    }else{
-      const s=Math.sin(this.angle),u=Math.cos(this.angle)
-      c.position.set(m.x+s*back,4.6+rush*1.45+this.shake*Math.random(),m.z+u*back)
-      c.lookAt(m.x-3.9*s,.82,m.z-3.9*u)
-      if(!reduced)c.rotateZ(-delta*.047)
-      c.fov=(w<h?78:61+rush*8)+this.boost*(reduced?2:10)
+    this.knockedOut=inactive
+    cycle.visible=!inactive
+    if(!hold){
+      if(jump){this.angle=dir;this.shake=0;this.boost=0}
+      let delta=Math.atan2(Math.sin(dir-this.angle),Math.cos(dir-this.angle))
+      this.angle+=delta*(1-Math.exp(-dt*(reduced?80:19)))
+      this.boost+=((m.boost>0?1:0)-this.boost)*(1-Math.exp(-dt*10))
+      this.shake*=Math.exp(-dt*8)
+      cycle.position.set(m.x,0,m.z);cycle.rotation.y=dir
+      bike.rotation.z=reduced?0:cap(delta*.27,-.42,.42)
+      bike.userData.update?.(dt,m.speed,t)
+      const rush=m.speed/(m.boost>0?2:1)>45?1:0
+      const wide=cap((w/h-1.6)*1.6,0,1)
+      const back=7.7-.57*wide+this.boost*1.28+rush*.93
+      c.up.set(0,1,0)
+      if(this.tactical){
+        c.position.set(m.x,62,m.z+.001);c.lookAt(m.x,0,m.z)
+        c.fov=74
+      }else{
+        const s=Math.sin(this.angle),u=Math.cos(this.angle)
+        c.position.set(m.x+s*back,4.02-.45*wide+rush*1.22+this.shake*Math.random(),m.z+u*back)
+        c.lookAt(m.x-4.65*s,.91,m.z-4.65*u)
+        if(!reduced)c.rotateZ(-delta*.047)
+        c.fov=(w<h?77:59-3*wide+rush*6)+this.boost*(reduced?2:8)
+      }
+    }else this.boost=0
+    if(m.out&&!f.result){
+      c.up.set(0,1,0)
+      c.position.set(0,f.size*1.47/Math.min(1,c.aspect),.001)
+      c.lookAt(0,0,0);c.fov=74
     }
     c.updateProjectionMatrix();c.updateMatrixWorld()
-    this.walls(f,t);this.glow(f,t)
+    this.walls(f,t,this.tactical||m.out)
     let j=0
     const near=[]
     for(const p of f.players){
-      if(p===m)continue
+      if(p===m||p.dead||p.out)continue
       const d=(p.x-m.x)**2+(p.z-m.z)**2
-      if(d>230**2)continue
+      if(!m.out&&d>230**2)continue
       tmp.set(p.x,2.65,p.z).project(c)
       if(tmp.z>1||tmp.z<0||Math.abs(tmp.x)>1.5||Math.abs(tmp.y)>1.3)continue
-      near.push({p,d,x:(tmp.x+1)*w/2,y:(1-tmp.y)*h/2})
+      near.push({p,d,x:(tmp.x+1)*w/2,y:(1-tmp.y)*h/2-(this.tactical?20:0)})
     }
     near.sort((a,b)=>a.d-b.d)
     ctx.textAlign='center';ctx.font='bold 12px Ox, sans-serif';ctx.textBaseline='middle'
@@ -179,9 +279,9 @@ export class Display{
     for(;j<this.pool.length;j++)this.pool[j].visible=false
     for(const e of f.events){
       if(e.type!=='crash')continue
-      if(e.id===m.id){if(!reduced)this.shake=.42;continue}
+      if(e.id===m.id&&!reduced)this.shake=.42
       if(Math.hypot(e.x-m.x,e.z-m.z)>100||this.debris.length>120||reduced)continue
-      for(let k=0;k<24;k++)this.debris.push({x:e.x,y:1.3,z:e.z,vx:(Math.random()-.5)*20,vy:Math.random()*12,vz:(Math.random()-.5)*20,life:.65,c:COLORS[e.color]})
+      for(let k=0;k<(e.id===m.id?56:24);k++)this.debris.push({x:e.x,y:1.3,z:e.z,vx:(Math.random()-.5)*20,vy:Math.random()*12,vz:(Math.random()-.5)*20,life:.65,c:COLORS[e.color]})
     }
     ctx.lineWidth=2
     for(let i=this.debris.length-1;i>=0;i--){

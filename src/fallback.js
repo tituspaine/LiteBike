@@ -106,9 +106,9 @@ export class Fallback {
       return
     }
     this.docked=false
-    const {me,size}=f, far=this.tactical, zoom=Math.min(w,h)/(far?246:96)
+    const {me,size}=f, far=this.tactical||me.out, zoom=Math.min(w,h)/(me.out?size*2.15:far?Math.min(246,size*2):88)
     c.fillStyle='#180e23';c.fillRect(0,0,w,h)
-    const dx=w/2-me.x*zoom,dy=h/2-me.z*zoom
+    const dx=w/2-(me.out?0:me.x*zoom),dy=h/2-(me.out?0:me.z*zoom)
     c.save();c.translate(dx,dy);c.scale(zoom,zoom)
     c.fillStyle='#101127';c.fillRect(-size,-size,size*2,size*2)
     c.lineWidth=1/zoom;c.beginPath()
@@ -127,19 +127,24 @@ export class Fallback {
     c.lineCap='round'
     for(const l of f.trails){
       const {x,z,x2,z2}=l
-      if(Math.abs(x+x2-2*me.x)>w/zoom+Math.abs(x-x2)+5||Math.abs(z+z2-2*me.z)>h/zoom+Math.abs(z-z2)+5)continue
+      if(!me.out&&(Math.abs(x+x2-2*me.x)>w/zoom+Math.abs(x-x2)+5||Math.abs(z+z2-2*me.z)>h/zoom+Math.abs(z-z2)+5))continue
       c.strokeStyle=colors[l.color];c.beginPath();c.moveTo(x,z);c.lineTo(x2,z2)
-      c.globalAlpha=.18*l.life;c.lineWidth=2.2;c.stroke()
-      c.globalAlpha=l.life;c.lineWidth=Math.max(.54,1.4/zoom);c.stroke()
+      c.globalAlpha=.22;c.lineWidth=Math.max(2.3,4/zoom);c.stroke()
+      c.globalAlpha=1;c.lineWidth=Math.max(.71,1.7/zoom);c.stroke()
+      if(l.id===me.id){
+        c.strokeStyle='#fff';c.lineWidth=Math.max(.27,.85/zoom)
+        c.setLineDash([1.8,1.1]);c.stroke();c.setLineDash([])
+      }
     }
     c.restore()
     for(const p of f.players){
+      if(p.dead||p.out)continue
       const x=p.x*zoom+dx,y=p.z*zoom+dy
       if(x<-25||y<-25||x>w+25||y>h+25)continue
       c.save();c.translate(x,y)
-      const col=p.team?tones[p.team]:colors[p.color]
+      const col=colors[p.color]
       if(p!==me&&!far){
-        c.font='bold 11px sans-serif';c.textAlign='center';c.fillStyle='#eee';c.fillText(p.name,0,-20)
+        c.font='bold 11px sans-serif';c.textAlign='center';c.fillStyle='#eee';c.fillText((p.team?p.team===me.team?'ALLY · ':'FOE · ':'')+p.name,0,-20)
       }
       if(p===me||p.shield>0){
         c.strokeStyle=p.shield>0?'#37ecff':'#fff9';c.lineWidth=1.5

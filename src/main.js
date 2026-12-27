@@ -1,3 +1,5 @@
+import {comms} from './comms.js'
+import {staging} from './staging.js'
 import {Game} from './net.js'
 import {cleanName,tune} from './sim.js'
 import {Display,COLORS} from './render.js'
@@ -9,7 +11,7 @@ import {Social,openClan} from './social.js'
 const $=id=>document.getElementById(id), doc=document, css=doc.documentElement.style
 const colorNames=['Volt','Plasma','Cobalt','Ultraviolet','Pulse','Solar']
 const modes=['easy','multiplayer','fast','hyper','ranked','hardpoint','ctf','frontline','war'], names=['Easy','Multiplayer','Fast','Hyper Mode','Ranked','Hardpoint','Capture the Flag','Frontline','Clan War']
-const descriptions=['72 km/h · Gentle turns and calmer bots','108 km/h · Free-for-all','155 km/h · Quick reflexes','205 km/h · Wide chase view and 410 km/h boost','Automatic 30s rival duels. Equal bikes. Every KO earns 2 points, your rival earns you 3.','Hold the beacon to earn points for your team.','Steal their flag and take it to your base.','Capture two of three posts to push the line.','Team knockout battle. Coordinate sides with your clan.']
+const descriptions=['72 km/h · Gentle turns and calmer bots','108 km/h · Six-rider free-for-all','155 km/h · Quick reflexes','205 km/h · Wide chase view and 410 km/h boost','Automatic 30s rival duels. Equal bikes. Every KO earns 2 points, your rival earns you 3.','3v3 · Hold the beacon to earn points.','3v3 · Steal their flag and bring it home.','3v3 · Capture two posts to push the line.','3v3 · Exhaust the other team’s twelve lives.']
 const stages=['Nova City','Polar Rift','Ember Core'], daylight=['Sunset over a glass skyline','A frozen sky beneath the aurora','A solar eclipse and copper haze']
 const bikes=['R-07','Kestrel','Bastion','Specter','Apex'], kits=['Stock','Pulse rims','Ion fins','Twin jets']
 const teamNames=['Neutral','Dawn','Dusk'], teams=['#fff','#23e3ff','#ff577b']
@@ -41,7 +43,7 @@ async function online(){
 }
 function change(){
   $('mode').querySelector('b').textContent=mode==='ctf'?'Capture flag':names[modes.indexOf(mode)]
-  doc.querySelector('.intro p').textContent=modes.indexOf(mode)>3?descriptions[modes.indexOf(mode)]:'Trap rivals with your trail. Score the most KOs in 3 minutes.'
+  doc.querySelector('.intro p').textContent=modes.indexOf(mode)>3?descriptions[modes.indexOf(mode)]:'Six riders. Four lives each. Be the last bike on the grid.'
   $('stage').querySelector('b').textContent=stages[stage]
   $('locationTitle').textContent=stages[stage].toUpperCase()
   $('sector').textContent='SECTOR 0'+(stage+1)
@@ -72,15 +74,15 @@ function choose(speed){
       change();account.save();modal.close()
     };wrap.append(b)
   })
-  const tip=doc.createElement('p');tip.textContent=speed?'Each speed has its own shared arena. Choose Practice to race bots at that speed.':'Choose the look of the arena on your screen. All stages support every speed and share the same riders.'
+  const tip=doc.createElement('p');tip.textContent=speed?'Four lives solo or twelve shared in 3v3. Bots fill open seats.':'Choose the look of the arena on your screen. All stages support every speed and share the same riders.'
   wrap.append(tip);panel('choices',speed?'Choose mode':'Choose stage')
 }
 function panel(section,title){
   for(const k of ['choices','guide','liveOptions'])$(k).hidden=k!==section
   $('heading').textContent=title;$('leave').hidden=!game
   $('resume').textContent=game?'RESUME':section==='choices'?'BACK':'GOT IT'
-  $('graphics').textContent='Graphics · '+profile.quality
-  modal.showModal()
+  settingsLabels()
+  modal.showModal();modal.scrollTop=0
 }
 function garageInfo(){
   $('garageName').textContent=bikes[profile.model]+'  /  '+profile.credits+' CR'
@@ -135,12 +137,30 @@ function announce(s,ms=1200){
   $('banner').textContent=s;clearTimeout(bannerTimer)
   bannerTimer=setTimeout(()=>$('banner').textContent='',ms)
 }
-function go(offline){
+function go(offline,options={}){
+  if(game||!display)return
+  if(needsTurn()&&!options.party){
+    afterTurn=()=>go(offline,options)
+    $('rotate').showModal()
+    return
+  }
+  if(navigator.maxTouchPoints&&screen.orientation?.lock)screen.orientation.lock('landscape').catch(()=>{})
+  livePaint=null
+  startGame(offline,options)
+}
+function startGame(offline,options){
   if(game||!display)return
   explicitOffline=offline;setName();motor.start();lastStatus=0;lastM=null;rankKey='';monitor=0
   $('notice').hidden=true;doc.activeElement?.blur()
-  game=new Game({side:profile.warSide||0,name:profile.name,color:profile.color,model:profile.model,kit:profile.kit,mode,offline})
+  game=new Game({...options,side:profile.warSide||0,name:profile.name,color:profile.color,model:profile.model,kit:profile.kit,mode,offline})
   social=new Social({profile,save:account.save,notify});social.attach(game)
+  game.onquick=showQuick
+  $('return').hidden=$('fade').hidden=$('pings').hidden=$('radio').hidden=true
+  $('riderHint').hidden=!!profile.noTips||!navigator.maxTouchPoints
+  $('quick').hidden=offline
+  $('hud').classList.remove('down')
+  $('lives').textContent='';$('count').textContent=''
+  lastImpact='';lastBeat=0
   doc.body.classList.add('playing');$('hud').hidden=false
   $('match').textContent='';$('connection').textContent=offline?'PRACTICE':'CONNECTING';$('leaders').hidden=true
   $('kos').textContent='0';$('rank').textContent='—';$('clock').textContent='3:00'
@@ -148,8 +168,10 @@ function go(offline){
   announce(offline?'PRACTICE':'JOINING GRID',5000)
 }
 function leave(){
-  modal.close();social?.destroy();social=null
+  modal.close();chat.close();social?.destroy();social=null
+  try{screen.orientation?.unlock?.()}catch{}
   game?.close();f=null;game=null;motor.stop()
+  tint(profile.color)
   doc.body.classList.remove('playing');$('hud').hidden=true;garageInfo();online()
 }
 function drawMap(){
@@ -173,15 +195,25 @@ function drawMap(){
       map.strokeStyle='#fff';map.strokeRect(flag.x*k-7,flag.z*k-7,14,14)
     }
   }
-  for(const p of f.players){if(p===m)continue;map.fillStyle=p===f.rival?'#fff':p.team?teams[p.team]:COLORS[p.color];map.fillRect(p.x*k-3,p.z*k-3,6,6)}
-  map.translate(m.x*k,m.z*k);map.rotate(m.dir*Math.PI/2);map.fillStyle='white';map.strokeStyle='#07081b';map.lineWidth=4
+  for(const p of f.players){if(p===m||p.dead)continue;map.fillStyle=COLORS[p.color];map.fillRect(p.x*k-5,p.z*k-5,10,10)
+    if(p.team||p===f.rival){map.strokeStyle=p===f.rival?'#fff':teams[p.team];map.lineWidth=2;map.strokeRect(p.x*k-7,p.z*k-7,14,14)}}
+  if(m.dead)return
+  map.translate(m.x*k,m.z*k);map.rotate(m.dir*Math.PI/2);map.fillStyle=COLORS[m.color];map.strokeStyle='#fff';map.lineWidth=4
   map.beginPath();map.moveTo(0,-16);map.lineTo(12,12);map.lineTo(0,8);map.lineTo(-12,12);map.closePath();map.stroke();map.fill()
 }
 function update(dt,t){
   const m=f.me
+  if(m.color!==livePaint){
+    livePaint=m.color
+    display.tint(m.color)
+    css.setProperty('--accent',COLORS[m.color])
+    $('lives').style.color=COLORS[m.color]
+  }
+  $('quick').hidden=!f.online
+  if(f.status==='unavailable'&&lastM!==f.status){leave();notify('Match unavailable. Start a new match or ask for a fresh link.');return}
   if(f.status!==lastM){
     lastM=f.status
-    if(f.online)announce(names[modes.indexOf(mode)].toUpperCase()+'  /  '+m.alias,1700)
+    if(f.online)announce((m.color!==profile.color?'RACING IN '+colorNames[m.color].toUpperCase():names[modes.indexOf(mode)].toUpperCase())+'  /  '+m.alias,1900)
     else if(f.status==='full')announce('GRID FULL · PRACTICE',2500)
     else if(f.status==='reconnecting')announce('RECONNECTING')
     else announce(explicitOffline?'PRACTICE':'OFFLINE · PRACTICE',1900)
@@ -194,47 +226,54 @@ function update(dt,t){
       if(e.team===0)announce('DRAW',2200)
       else if(e.id===m.id||(e.team&&e.team===m.team)){award(0,1);announce('VICTORY  +100 CR',2900)}
       else announce((e.team?teamNames[e.team]:e.name)+' WINS  ·  '+e.kos+(e.team?' PTS':' KO'),2600)
-    }else if(e.id===m.id){
-      motor.fx('crash');announce(e.killer?'TAGGED BY '+e.killerName:'CRASH  /  REJOINED',950)
+    }else if(e.type==='crash'&&e.id===m.id){
+      motor.fx('crash');lastImpact=e.killer?'TAGGED BY '+e.killerName:'BIKE DOWN'
+      $('banner').textContent=''
+    }else if(e.type==='clear'&&e.id===m.id){
+      announce('TRAIL CLEARED',620)
     }else if(e.killer===m.id){
       award(1,0);motor.fx('ko');announce('KO  ·  '+e.name+'   +'+(f.online?10:5)+' CR')
     }
   }
+  countdown(m)
   if(t-lastStatus<.083)return
   lastStatus=t;motor.update(m,t);drawMap()
   if(t-monitor>.2){social.update(f);monitor=t}
   $('speed').textContent=Math.round(m.speed*3.6)
+  $('lives').textContent=m.team?'TEAM LIVES   '+m.lives+' / 12':m.lives+' '+(m.lives===1?'LIFE':'LIVES')+'   ·   '+f.players.filter(p=>!p.out).length+' IN'
   $('kos').textContent=m.kos;$('rank').textContent='#'+m.rank
   $('connection').textContent=f.online?m.alias+'  ·  '+f.humans+' ONLINE  ·  '+(f.ping||'—')+' MS':(f.status==='full'?'FULL · PRACTICE':f.status.toUpperCase())+'  /  '+names[modes.indexOf(mode)].toUpperCase()
   const line=$('match')
   if(f.objective){
     const o=f.objective, own=m.team
     line.style.color=teams[own]||'white'
-    line.textContent=teamNames[own].toUpperCase()+' '+o.scores[own-1]+' – '+o.scores[2-own]+' '+teamNames[3-own].toUpperCase()+'   ·   '+(mode==='ctf'&&o.flags.some(a=>a.carrier===m.id)?'RETURN HOME':names[modes.indexOf(mode)].toUpperCase())
+    const compare=mode==='war'?o.lives:o.scores
+    line.textContent=teamNames[own].toUpperCase()+' '+compare[own-1]+' – '+compare[2-own]+' '+teamNames[3-own].toUpperCase()+'   ·   '+(mode==='ctf'&&o.flags.some(a=>a.carrier===m.id)?'RETURN HOME':mode==='war'?'LIVES':names[modes.indexOf(mode)].toUpperCase())
   }else if(mode==='ranked'){
     line.style.color='white'
     line.textContent=m.tier+' '+m.rating+'  /  '+(f.rival?(f.rival.bot?'AI ':'')+f.rival.name+'   '+m.duel+'–'+f.rival.duel+'   ·   '+Math.ceil(f.duelRemaining)+'s':'Matching…')
   }else line.textContent=''
-  const s=Math.ceil(f.remaining)
+  const s=f.result?0:Math.ceil(f.remaining)
   $('clock').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
   $('clock').style.color=s<=10?'#ff8173':''
   $('alert').textContent=m.shield>0?'SHIELD · '+m.shield.toFixed(1)+'s':m.streak>=2?m.streak+' KO STREAK':''
   $('boost').classList.toggle('ready',m.charge>=1)
   $('charge').style.transform='scaleX('+m.charge+')'
   $('boostLabel').textContent=m.boost>0?'SURGE':m.charge<1?Math.ceil(tune(mode,m.model).recharge*(1-m.charge))+'s':'BOOST'
-  const key=f.leaderboard.map(p=>p.id+'-'+p.kos+'-'+p.rating).join()
+  const key=f.leaderboard.map(p=>p.id+'-'+p.kos+'-'+p.rating+'-'+p.lives).join()
   if(key!==rankKey){
     rankKey=key;$('leaders').replaceChildren();$('leaders').hidden=false
     for(const p of f.leaderboard){
       const row=doc.createElement('div'),c=doc.createElement('i'),k=doc.createElement('b')
       c.style.background=COLORS[p.color];row.append(c,p===m?'YOU':p.name)
       if(p.bot){const s=doc.createElement('span');s.className='bot';s.textContent='AI';row.append(s)}
-      k.textContent=p.rating??p.kos;row.append(k);$('leaders').append(row)
+      row.classList.toggle('out',!!p.out);k.textContent=p.out?'OUT':p.rating??(p.team?p.kos+' KO':p.lives+' ♥');row.append(k);$('leaders').append(row)
     }
   }
 }
 function act(a){
-  if(!game||doc.querySelector('dialog[open]')||!f?.me)return
+  if(!game||doc.querySelector('dialog[open]')||!f?.me||f.me.dead||f.result)return
+  $('pings').hidden=true
   if(a==='boost'&&f.me.charge<1)return
   if(!game.input(a))return
   motor.fx(a)
@@ -243,7 +282,7 @@ function act(a){
   }
 }
 function view(){display.tactical=!display.tactical;announce(display.tactical?'TACTICAL VIEW':display.bike?'CHASE VIEW':'CLOSE VIEW',650)}
-function pause(){panel('liveOptions','Arena menu')}
+function pause(){$('pings').hidden=true;panel('liveOptions',game?'Arena menu':'Settings')}
 async function daily(){
   const b=$('daily');b.disabled=true
   try{
@@ -252,17 +291,159 @@ async function daily(){
     if(!response.ok)throw Error()
     const {day,challenge}=await response.json()
     if(!Number.isSafeInteger(day)||challenge!==nonce)throw Error()
-    if(day<=profile.lastDay){notify('Already collected. New credits at 00:00 UTC.');return}
+    if(day<=profile.lastDay){$('dailyNote').textContent='Already collected. Next reward at 00:00 UTC.';return}
     profile.lastDay=day;profile.credits+=25
     const ok=await account.save()
     if(!ok){profile.credits-=25;profile.lastDay=day-1;notify('Could not save. Reload to sync this rider.');return}
-    garageInfo();notify('Daily reward  +25 CR')
-  }catch{notify('Connect to the arena to verify today’s reward.')}
+    garageInfo();resources();$('dailyNote').textContent='25 CR added. Next reward at 00:00 UTC.'
+  }catch{$('dailyNote').textContent='Connect to the arena to verify today’s reward.'}
   finally{b.disabled=false}
 }
+const quickTexts=['Good luck!','Nice cut!','On my way','Group up','Defense!','Push now!','Thanks!','Good game!']
+let livePaint,quickTimer,quickNext=0,radioTimer,lastBeat=0,lastImpact='',afterTurn
+const needsTurn=()=>navigator.maxTouchPoints>0 && innerWidth<innerHeight && innerWidth<900
+function settingsLabels(){
+  $('graphics').textContent='Graphics · '+profile.quality
+  $('toggleTips').textContent='Touch tips · '+(profile.noTips?'Off':'On')
+  $('toggleRadio').textContent='Quick chat · '+(profile.noRadio?'Muted':'On')
+  $('toggleInvites').textContent='Private invites · '+(profile.noInvites?'Off':'On')
+  $('liveNote').textContent=game?'Your match continues while this menu is open.':'These settings stay on this device.'
+  $('share').textContent=f?.room&&!game.party?'Share match':'Share game'
+  $('shareResult').textContent=''
+}
+function resources(){
+  $('balance').textContent=profile.credits+' CR'
+  $('progress').style.width=(profile.xp%100)+'%'
+  $('nextLevel').textContent='LEVEL '+profile.level+'    /    '+(100-profile.xp%100)+' XP TO LEVEL '+(profile.level+1)
+  const items=[['KOs',profile.kos],['Wins',profile.wins],['Total XP',profile.xp],['Clan founder',profile.level>=3?'Unlocked':(200-profile.xp)+' XP left']]
+  $('rewardsList').replaceChildren()
+  for(const [label,v] of items){
+    const a=doc.createElement('div'),b=doc.createElement('b')
+    b.textContent=v;a.append(label,b);$('rewardsList').append(a)
+  }
+  if(!$('vault').open){
+    $('dailyNote').textContent='Daily gift resets at 00:00 UTC. Win a round to earn 100 CR.'
+    $('vault').showModal()
+  }
+}
+function showQuick(p,i){
+  if(profile.noRadio||!quickTexts[i])return
+  const line=$('radio')
+  line.hidden=false;line.textContent=(p===f?.me?'You':p.alias)+'  /  '+quickTexts[i]
+  clearTimeout(radioTimer);radioTimer=setTimeout(()=>line.hidden=true,2500)
+}
+function quickMenu(){
+  if(!f?.online)return
+  if(profile.noRadio){profile.noRadio=false;account.save();notify('Quick chat enabled.')}
+  const wrap=$('pings');wrap.hidden=!wrap.hidden
+  clearTimeout(quickTimer);quickTimer=setTimeout(()=>wrap.hidden=true,5000)
+}
+function countdown(m){
+  const breakTime=f.result
+  const active=!!(m.dead||breakTime)
+  $('return').classList.toggle('watching',!!m.out&&!breakTime)
+  if(active===$('return').hidden){
+    $('return').hidden=$('fade').hidden=!active
+    $('hud').classList.toggle('down',active)
+    motor.hold(active)
+    lastBeat=0
+  }
+  if(!active)return
+  const put=(id,value)=>{if($(id).textContent!==value)$(id).textContent=value}
+  if(breakTime){
+    const won=breakTime.id===m.id||!!(breakTime.team&&breakTime.team===m.team)
+    put('impact','ROUND COMPLETE')
+    put('count',won?'VICTORY':breakTime.team===0?'DRAW':(breakTime.team?teamNames[breakTime.team]:breakTime.name).toUpperCase()+' WINS')
+    put('reserve',(won?'+100 CR    /    ':'')+'NEXT ROUND IN '+Math.max(1,Math.ceil(f.restart))+'s')
+    $('fade').style.opacity='.69'
+  }else if(m.out){
+    put('impact','OUT OF LIVES')
+    put('count','')
+    put('reserve','SPECTATING   /   '+f.players.filter(p=>!p.out).length+' STILL IN')
+    $('fade').style.opacity='.08'
+  }else{
+    const n=Math.max(1,Math.ceil(m.respawn))
+    if(n!==lastBeat){motor.fx('tick');lastBeat=n}
+    $('fade').style.opacity=String(Math.min(.96,.08+.92*(m.respawn/3)**.62))
+    put('impact',lastImpact||'BIKE DOWN')
+    put('count',String(n));put('reserve','RESPAWNING    /    '+m.lives+(m.team?' TEAM':'')+(m.lives===1?' LIFE':' LIVES'))
+  }
+  $('return').classList.toggle('wide',!!(breakTime||m.out))
+}
+async function share(url){
+  if(navigator.share){
+    try{await navigator.share({title:'LIGHT BIKE',text:'Ride with me in LIGHT BIKE',url});return}
+    catch(e){if(e.name==='AbortError')return}
+  }
+  try{
+    await navigator.clipboard.writeText(url)
+    if(modal.open)$('shareResult').textContent='Link copied.'
+    else {
+      const box=doc.querySelector('dialog[open]')
+      if(box){
+        const tag=doc.createElement('div');tag.className='copyTag';tag.textContent='Link copied'
+        box.append(tag);setTimeout(()=>tag.remove(),1600)
+      }else notify('Link copied.')
+    }
+  }catch{window.prompt('Copy this link',url)}
+}
+function direct(){
+  if(social)return social.open()
+  const view=new Social({profile,save:account.save,notify})
+  view.dialog.addEventListener('close',()=>view.destroy(),{once:true})
+  view.open()
+}
+const chat=comms({profile,modes,names,privateChat:direct,manage:()=>$('clan').click(),join:code=>partyUI.open(code),
+  canJoin:()=>!game&&!$('staging').open})
+const partyUI=staging({profile,modes,names,current:()=>mode,notify,share,
+  launch:opts=>{
+    chat.close()
+    for(const d of doc.querySelectorAll('dialog[open]'))d.close()
+    mode=opts.mode;change();go(false,opts)
+  },
+  invite:chat.open})
+function checkLink(){
+  if(game||!location.hash)return
+  const str=location.hash.slice(1)
+  const party=/^party=([a-f0-9]{32})$/.exec(str)
+  const live=/^match=([a-z]+)\.([a-f0-9]{12})$/.exec(str)
+  if(!party&&!(live&&modes.includes(live[1])))return
+  const button=doc.createElement('button')
+  button.textContent=party?'Join pregame room':'Join '+names[modes.indexOf(live[1])]+' match'
+  button.onclick=()=>{
+    modal.close()
+    if(party)partyUI.open(party[1])
+    else{mode=live[1];change();go(false,{room:live[2]})}
+  }
+  $('choices').replaceChildren(button)
+  panel('choices','Room invitation')
+  history.replaceState(null,'',location.pathname)
+}
+
 function controls(){
   $('daily').onclick=daily
-  $('clan').onclick=()=>openClan({profile,save:account.save,notify})
+  $('resources').onclick=resources
+  $('vault').querySelector('.x').onclick=()=>$('vault').close()
+  $('rooms').onclick=()=>partyUI.open()
+  $('settings').onclick=pause
+  $('lobbyChat').onclick=()=>chat.open()
+  $('quick').onclick=quickMenu
+  $('toggleTips').onclick=()=>{profile.noTips=!profile.noTips;account.save();settingsLabels()}
+  $('toggleInvites').onclick=()=>{profile.noInvites=!profile.noInvites;account.save();settingsLabels()}
+  $('toggleRadio').onclick=()=>{profile.noRadio=!profile.noRadio;account.save();settingsLabels();$('radio').hidden=true}
+  $('share').onclick=()=>share(location.origin+'/'+(f?.room&&!game.party?'#match='+mode+'.'+f.room:''))
+  $('rotateCancel').onclick=()=>{afterTurn=null;$('rotate').close()}
+  $('rotate').oncancel=()=>afterTurn=null
+  for(const [i,phrase] of quickTexts.entries()){
+    const b=doc.createElement('button')
+    b.textContent=phrase;b.onclick=()=>{
+      $('pings').hidden=true
+      if(performance.now()<quickNext){notify('Wait a moment before sending again.');return}
+      if(game?.quick(i))quickNext=performance.now()+1450
+    }
+    $('pings').append(b)
+  }
+  $('clan').onclick=()=>social?social.openClan():openClan({profile,save:account.save,notify})
 
   $('launch').onsubmit=e=>{e.preventDefault();go(false)}
   $('practice').onclick=()=>go(true);$('random').onclick=()=>{input.value=rand();setName()}
@@ -273,7 +454,10 @@ function controls(){
   $('garageExit').onclick=()=>$('garagePanel').close()
   $('help').onclick=()=>panel('guide','How to play')
   $('mode').onclick=()=>choose(true);$('stage').onclick=()=>choose(false)
-  $('sound').onclick=$('toggleSound').onclick=sound
+  $('sound').onclick=$('toggleSound').onclick=()=>{
+    if(social?.isAudible?.()){social.silence();if(!profile.muted)sound();notify('Microphone, voice and effects muted.');return}
+    sound()
+  }
   $('screen').hidden=!doc.fullscreenEnabled
   $('screen').onclick=async()=>{try{await (doc.fullscreenElement?doc.exitFullscreen():doc.documentElement.requestFullscreen())}catch{notify('Fullscreen is unavailable in this browser.')}}
   $('graphics').onclick=()=>{
@@ -281,7 +465,7 @@ function controls(){
     display.setQuality(profile.quality);$('graphics').textContent='Graphics · '+profile.quality;account.save()
   }
   $('dismiss').onclick=$('resume').onclick=()=>modal.close()
-  $('leave').onclick=leave;$('pause').onclick=pause;$('camera').onclick=view;$('friends').onclick=()=>social?.open()
+  $('leave').onclick=leave;$('pause').onclick=pause;$('camera').onclick=view;$('friends').onclick=()=>social?.s?.phase==='invite'?social.open():chat.open()
   for(const a of ['left','right','boost']){
     $(a).onpointerdown=e=>{e.preventDefault();act(a)}
     $(a).onclick=e=>{if(!e.detail)act(a)}
@@ -290,13 +474,15 @@ function controls(){
   const sc=$('scene')
   sc.onpointerdown=e=>{
     if(!game||e.button>0)return
+    if(!$('pings').hidden){$('pings').hidden=true;return}
     if(e.pointerType==='mouse'){act(e.clientX<innerWidth/2?'left':'right');return}
     start={id:e.pointerId,x:e.clientX,y:e.clientY};sc.setPointerCapture(e.pointerId)
   }
   sc.onpointermove=e=>{
     if(e.pointerId!==start?.id)return
-    const d=e.clientX-start.x
-    if(Math.abs(d)>27){act(d<0?'left':'right');start=null}
+    const d=e.clientX-start.x,up=start.y-e.clientY
+    if(up>30&&up>Math.abs(d)){act('boost');start=null;return}
+    if(Math.abs(d)>25){act(d<0?'left':'right');start=null}
   }
   sc.onpointerup=e=>{if(e.pointerId===start?.id){if(Math.abs(e.clientY-start.y)<45)act(start.x<innerWidth/2?'left':'right');start=null}}
   sc.onpointercancel=()=>start=null
@@ -306,12 +492,18 @@ function controls(){
     if(a){e.preventDefault();act(a)}
     else if(e.code==='Escape'){e.preventDefault();pause()}
     else if(e.code==='KeyC')view()
-    else if(e.code==='KeyF')social.open()
-    else if(e.code==='KeyM')sound()
+    else if(e.code==='KeyF')chat.open()
+    else if(e.code==='KeyQ')quickMenu()
+    else if(e.code==='KeyM')$('sound').click()
   })
-  window.addEventListener('resize',()=>display.resize())
+  window.addEventListener('resize',()=>{
+    display.resize()
+    if(afterTurn&&!needsTurn()){
+      const next=afterTurn;afterTurn=null;$('rotate').close();next()
+    }
+  })
   doc.addEventListener('visibilitychange',()=>motor.level())
-  window.addEventListener('pagehide',()=>{if(game)leave()})
+  window.addEventListener('pagehide',()=>{chat.close();partyUI.close();if(game)leave()})
 }
 let bad=0,lastPaint=0
 function loop(ms){
@@ -348,6 +540,8 @@ async function init(){
   display.setQuality(profile.quality)
   tint(profile.color);change();garageInfo();controls()
   $('play').disabled=$('practice').disabled=false
+  checkLink()
+  window.addEventListener('hashchange',checkLink)
   requestAnimationFrame(loop)
 }
 init().catch(()=>notify('Could not start the arena. Please reload.'))
