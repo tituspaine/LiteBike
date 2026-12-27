@@ -13,6 +13,12 @@ export default {
   async fetch(req,env) {
     let url=new URL(req.url),path=url.pathname
     if(!['GET','HEAD'].includes(req.method))return new Response('GET required',{status:405})
+    // Use a single origin for device profiles on the custom domain.
+    // Preserve the legacy Workers URL so returning riders keep their data.
+    if (url.hostname==='www.bikerlite.com' || url.hostname==='bikerlite.com' && url.protocol==='http:') {
+      url.protocol='https:';url.host='bikerlite.com';url.port=''
+      return Response.redirect(url.href,308)
+    }
     if(path==='/day'){
       const challenge=url.searchParams.get('nonce')||''
       if(!/^[a-f0-9-]{36}$/.test(challenge))return new Response(null,{status:400})

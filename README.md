@@ -1,8 +1,8 @@
 # Biker Lite
 
-[Play Biker Lite](https://lightbike.tituspainework.workers.dev/) · Orendrix Arcade
+[Biker Lite](https://bikerlite.com/) · [Cloudflare direct link](https://lightbike.tituspainework.workers.dev/) · Orendrix Arcade
 
-Ride in landscape. Each rider has a unique trail color. You and your teammates can cross your trail or shoot you to clear it safely. Crossing your own trail erases it and starts a fresh line. An enemy trail, shot, solid obstacle, arena boundary or hostile barrier can take a life. A three-second countdown and short shield protect each return.
+Ride in landscape. Each rider has a unique trail color. Riding across your own trail clears it and starts a fresh one. You can also safely clear a teammate’s trail by crossing it, shooting it or hitting that rider with a shot. An enemy trail, shot, solid obstacle, arena boundary or hostile barrier can take a life. A three-second countdown and short shield protect each return.
 
 ## Match flow
 
@@ -103,6 +103,6 @@ The simulation in `src/sim.js` resolves simultaneous moves before committing pos
 
 ## Cloudflare
 
-`npm run build` creates a single `dist/worker.mjs` with compressed local assets and third-party notices at `/licenses.txt`. The checked-in Wrangler configuration names the Worker `lightbike`, binds `GAME` to the exported `Arena` class and declares the initial v1 migration. Use an authenticated Wrangler installation and confirm the target account before deploying with `wrangler deploy`. Do not commit API credentials or the generated bundle.
+`npm run build` creates a single `dist/worker.mjs` with compressed local assets and third-party notices at `/licenses.txt`. The checked-in Wrangler configuration names the Worker `lightbike`, binds `GAME` to the exported `Arena` class and declares the initial v1 migration. Both bikerlite.com routes use the same Worker. WWW redirects to the apex to keep the browser profile on one origin. The workers.dev address remains available for earlier riders with device-local progress. Use an authenticated Wrangler installation and confirm the target account before deploying with `wrangler deploy`. Do not commit API credentials or the generated bundle.
 
 Verify the title on the home page and check [arena status](https://lightbike.tituspainework.workers.dev/status?mode=multiplayer). Open two independent browser sessions, create a room in one and join by link in the other. Confirm the ready indicator, shared launch, unique colors and turns in both sessions.

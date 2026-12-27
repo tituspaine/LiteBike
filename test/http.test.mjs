@@ -122,3 +122,15 @@ test('world and clan channels stay separate, issue temporary IDs and limit repea
   assert.deepEqual(got,[[a.id,'hello']])
   assert.deepEqual(clan,[[c.id,'aGVsbG8=']])
 })
+
+test('WWW and insecure apex links converge on the same profile origin',async()=>{
+  for(const host of ['https://www.bikerlite.com','http://bikerlite.com']){
+    const res=await mf.dispatchFetch(host+'/?v=release',{redirect:'manual'})
+    assert.equal(res.status,308)
+    assert.equal(res.headers.get('location'),'https://bikerlite.com/?v=release')
+  }
+  for(const host of ['https://bikerlite.com','https://lightbike.tituspainework.workers.dev']){
+    const res=await mf.dispatchFetch(host+'/status',{redirect:'manual'})
+    assert.equal(res.status,200)
+  }
+})

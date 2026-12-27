@@ -3,6 +3,10 @@
   "main": "dist/worker.mjs",
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
+  "routes": [
+    {"pattern": "bikerlite.com/*", "zone_name": "bikerlite.com"},
+    {"pattern": "www.bikerlite.com/*", "zone_name": "bikerlite.com"}
+  ],
   "preview_urls": false,
   "no_bundle": true,
   "build": { "command": "npm run build" },
