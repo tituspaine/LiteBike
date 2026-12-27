@@ -1,0 +1,181 @@
+// Machined weapon shells share one shader. Each loadout has a world mesh
+// for remote operators and a near-field mesh with forearms for the owner.
+import * as T from 'three'
+const PI=Math.PI
+const rubber=0x14171e,steel=0x707881,grip=0x222b34,matte=0x37404b,edge=0x9aa8b4,black=0x080b0e
+function finish(){
+  return new T.ShaderMaterial({
+    vertexShader:`
+      attribute vec4 coat;
+      varying vec4 paint;
+      varying vec3 p,N,V;
+      void main(){
+        p=position;
+        vec4 q=modelViewMatrix*vec4(p,1.);
+        N=normalMatrix*normal;
+        V=-q.xyz;paint=coat;
+        gl_Position=projectionMatrix*q;
+      }`,
+    fragmentShader:`
+      varying vec4 paint;
+      varying vec3 p,N,V;
+      float line(float x,float k){return k*k/(x*x+k*k);}
+      void main(){
+        vec3 n=normalize(N),v=normalize(V),r=reflect(-v,n);
+        vec3 key=normalize(vec3(-.65,.88,-.36));
+        vec3 c=paint.rgb;
+        float d=max(0.,dot(n,key));
+        float f=pow(1.-abs(dot(n,v)),3.);
+        vec3 env=vec3(.119,.148,.218)*(.8+.82*n.y)+vec3(.82,.78,.65)*d;
+        env+=vec3(.56,.69,.78)*max(0.,dot(n,vec3(.43,.74,.62)));
+        float grain=fract(sin(dot(floor(1900.*p),vec3(1.43,5.92,2.31)))*1033.);
+        vec3 col=c*env*(.93+.13*grain);
+        vec3 spec=vec3(.26,.34,.41)*line(r.y-.71,.16)+vec3(.26,.18,.1)*line(r.x+.44,.092);
+        col+=spec*(.26+.86*paint.b)+vec3(.13,.16,.2)*f;
+        col+=vec3(.05,.067,.086)*line(r.y+.017,.032);
+        if(paint.a>.5)col=c;
+        gl_FragColor=vec4(col,1.);
+      }`})
+}
+function weapon(id,material){
+  const rifle=id===0,smg=id===1,pump=id===2,scope=id===3,pistol=id===4
+  const length=[.697,.494,.674,.931,.337][id]
+  const support=[.31,.27,.37,.35,.105][id]
+  const paint=[0xd8dddb,0x426b72,0xc15932,0xbdb6a5,0x8693a5][id]
+  const led=0x76ecff,accent=0xff6d25
+  const points=[],normals=[],tint=[],indices=[]
+  const color=new T.Color()
+  function push(g,c){
+    const base=points.length/3
+    color.set(c).convertLinearToSRGB()
+    const {position:p,normal:n}=g.attributes
+    for(let i=0;i<p.count;i++){
+      points.push(p.getX(i),p.getY(i),p.getZ(i))
+      normals.push(n.getX(i),n.getY(i),n.getZ(i))
+      tint.push(color.r,color.g,color.b,c===led||c===accent?1:0)
+    }
+    for(const k of g.index.array)indices.push(k+base)
+    g.dispose()
+  }
+  function block(x,y,z,w,h,d,c,a=0,b=0){
+    push(new T.BoxGeometry(w,h,d).rotateZ(b).rotateX(a).translate(x,y,z),c)
+  }
+  function drum(z,y,r,len,c,count=16,x=0){
+    push(new T.CylinderGeometry(r,r,len,count).rotateX(PI/2).translate(x,y,z),c)
+  }
+  function rounded(x,y,z,w,h,d,c,a=0,b=0){
+    push(new T.SphereGeometry(1,10,8).scale(w,h,d).rotateX(a).rotateY(b).translate(x,y,z),c)
+  }
+  function bake(){
+    const geo=new T.BufferGeometry()
+    geo.setAttribute('position',new T.Float32BufferAttribute(points,3))
+    geo.setAttribute('normal',new T.Float32BufferAttribute(normals,3))
+    geo.setAttribute('coat',new T.Float32BufferAttribute(tint,4))
+    geo.setIndex(indices);return geo
+  }
+  const rail=pistol?.22:smg?.325:scope?.58:.462
+  const h=pistol?.063:.104
+  // Hexagonal receiver, floating upper rail, locking lugs and slide.
+  drum(-rail*.5,0,h*.475,rail+.19,matte,8)
+  block(0,-.017,-rail*.43,.073,h*.76,rail*1.05,rubber)
+  block(0,.017,-rail*.48,.082,.047,rail+.08,paint)
+  block(0,.046,-rail*.45,.062,.012,rail+.086,black)
+  for(let i=0;i<Math.floor((rail+.07)/.023);i++)
+    block(0,.056,.067-i*.023,.059,.009,.013,matte)
+  block(0,-.11,.025,.049,.164,.06,grip,-.27)
+  for(let i=0;i<6;i++)block(0,-.081-i*.014,.02+i*.004,.051,.006,.061,black,-.27)
+  if(!pistol){
+    block(0,-.118,-.153,.058,.164,.088,matte,.12)
+    block(0,-.14,-.156,.06,.021,.091,accent,.12)
+    if(pump)drum(-.342,-.057,.027,.374,steel,9)
+    block(0,.005,.126,.079,.083,.169,grip)
+    block(0,.039,.138,.063,.038,.119,matte)
+    block(0,-.005,.23,.101,.122,.046,rubber)
+  }
+  const barrel=pump?.037:pistol?.023:.025
+  drum(-length*.5,0,barrel,length,steel,12)
+  drum(-length+.06,0,barrel+.007,.119,grip)
+  drum(-length+.074,0,barrel+.009,.026,paint)
+  drum(-length+.069,0,barrel+.01,.006,accent)
+  drum(-length-.001,0,barrel*.7,.005,black)
+  for(let j=0;j<5;j++)drum(-length+.012+j*.008,0,barrel+.009,.005,matte)
+  for(const s of [-1,1]){
+    const x=s*.042
+    block(x,-.007,-rail*.682,.005,.043,rail*.52,grip)
+    block(x,.024,.028,.004,.017,.052,black)
+    for(let i=0;i<3;i++)block(x+s*.004,.025,.041-i*.012,.005,.012,.006,led,-.33)
+    for(let i=0;i<Math.floor(rail*17);i++){
+      block(x+s*.004,-.007,-rail*.47-i*.026,.006,.028,.014,black,-.27)
+      block(x+s*.008,-.018,-rail*.47-i*.026,.002,.003,.013,i===1?accent:steel,-.27)
+    }
+    for(let j=0;j<3;j++)block(x+s*.002,.011,-.079-j*.015,.006,.056,.008,j===0?accent:rubber,.44)
+    block(x,.013,-.179,.009,.021,.067,black)
+    block(x+s*.005,.015,-.169,.004,.006,.038,edge)
+    for(let j=0;j<3;j++)block(x+s*.005,-.03,-.034-j*.071,.005,.008,.008,steel)
+  }
+  if(scope){
+    for(const z of [-.062,-.255]){
+      block(0,.079,z,.057,.048,.046,rubber)
+      drum(z,.124,.057,.039,grip,12)
+    }
+    drum(-.145,.124,.047,.469,steel,24)
+    for(const [z,r] of [[-.365,.074],[.022,.059]]){
+      drum(z,.124,r,.117,grip,24)
+      for(let i=-3;i<=3;i++)drum(z+i*.012,.124,r+.003,.004,i===-3?accent:matte,24)
+    }
+    drum(.091,.124,.055,.014,rubber,24)
+    drum(.099,.124,.046,.003,0x23728b,24)
+    drum(.102,.124,.039,.003,0x0b2034,24)
+    drum(.104,.135,.017,.002,0x4c98aa,18,-.008)
+    drum(-.425,.124,.068,.004,rubber,24)
+    drum(-.428,.124,.059,.004,0x175979,24)
+    drum(-.432,.124,.053,.004,0x0c142b,24)
+    drum(-.436,.139,.018,.002,0x5483a3,14,-.022)
+    for(let j=0;j<12;j++){
+      const a=j*PI/6
+      drum(.075,.124+.055*Math.cos(a),.003,.021,edge,6,.055*Math.sin(a))
+    }
+    block(0,.185,-.152,.041,.057,.058,matte)
+    for(let i=0;i<4;i++)block(0,.181+i*.008,-.152,.051,.004,.065,rubber)
+  }else if(!pistol){
+    // Open reflex gate with illuminated rails.
+    block(0,.067,-.048,.083,.022,.067,rubber)
+    for(const s of [-1,1]){
+      block(.037*s,.101,-.048,.013,.063,.033,grip)
+      block(.038*s,.093,-.029,.006,.013,.007,led)
+      block(.03*s,.139,-.048,.013,.028,.033,grip,0,s*.68)
+    }
+    block(0,.149,-.048,.056,.011,.033,grip)
+    block(0,.071,-.046,.047,.011,.087,matte)
+    block(0,.071,-.001,.026,.005,.004,led)
+    block(0,.068,-rail,.018,.037,.021,black)
+    block(0,.083,-rail+.011,.014,.009,.007,accent)
+  }else{
+    block(0,.072,-.197,.018,.026,.014,steel)
+    block(0,.079,-.187,.009,.012,.006,led)
+  }
+  const body=bake()
+  // Gloved hand wrapped around the guard, ribbed carbon fabric and cuff.
+  const z=-support
+  rounded(-.098,-.179,z+.111,.071,.074,.205,grip,.67,-.55)
+  rounded(-.202,-.3,z+.226,.083,.088,.189,rubber,.63,-.64)
+  rounded(-.081,-.153,z+.068,.079,.078,.067,matte)
+  rounded(-.072,-.142,z+.065,.08,.079,.052,black)
+  rounded(-.077,-.15,z+.066,.079,.078,.037,accent)
+  rounded(-.059,-.121,z+.056,.074,.075,.062,grip)
+  rounded(-.037,-.064,z,.069,.083,.071,grip)
+  rounded(-.066,-.044,z,.037,.049,.061,rubber)
+  for(let j=0;j<4;j++){
+    rounded(.045,-.056,z-.034+j*.023,.022,.037,.016,rubber)
+    rounded(.046,-.036,z-.034+j*.023,.019,.031,.016,matte)
+  }
+  rounded(-.058,-.012,z+.037,.018,.026,.07,grip,-.2)
+  rounded(-.058,-.004,z+.032,.019,.016,.044,matte,-.2)
+  rounded(.046,-.121,.063,.068,.094,.085,grip)
+  rounded(.109,-.158,.13,.082,.076,.149,rubber,.42,.69)
+  return {material,body,full:bake(),length,support}
+}
+export function arsenal(){
+  const m=finish()
+  return Array.from({length:5},(_,i)=>weapon(i,m))
+}

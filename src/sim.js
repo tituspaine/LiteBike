@@ -1,3 +1,4 @@
+import {isGround} from './ground.js'
 import {dx,dz,wrap,turnRate,bearing,coord,bridge,seekDelta} from './heading.js'
 import { Combat,choice,gun } from './combat.js'
 import {MAPS,beginMatch,stepPregame,castVote,removeVoter,matchPacket} from './prematch.js'
@@ -12,7 +13,7 @@ export const SOLO_TARGET = 5, TEAM_TARGET = 8
 export const MIN_RIDERS = CAPACITY, TURN_DELAY = 3
 // One board cell per tick keeps collision rules identical at every pace.
 // Trails last until their owner crashes, crosses them, leaves or the heat ends.
-export const TEAM_MODES=['hardpoint','ctf','frontline','war']
+export const TEAM_MODES=['hardpoint','ctf','frontline','war','outpost','strike','snipers']
 const teamPace={hz:HZ,shield:SHIELD,boost:BOOST_TIME,recharge:RECHARGE,turnMs:105,botStep:4}
 export const MODES = {
   hardpoint:teamPace,ctf:teamPace,frontline:teamPace,war:teamPace,
@@ -22,7 +23,7 @@ export const MODES = {
   fast:{hz:43,shield:1.45,boost:1.4,recharge:4.5,turnMs:82,botStep:4},
   hyper:{hz:57,shield:1.3,boost:1.15,recharge:4,turnMs:64,botStep:3}
 }
-export function modeOf(value) { return typeof value==='string' && Object.hasOwn(MODES,value) ? value : 'multiplayer' }
+export function modeOf(value) { return typeof value==='string' && (Object.hasOwn(MODES,value)||isGround(value)) ? value : 'multiplayer' }
 const NAMES = ['Quill','Static','Mono','Kenji','Switch','Echo','Rook','Cipher','Nova','Orion','Rae','Taro','Mika','Iris','Akira','Arc','Volt','Vega','Lynx','Zero','Halo','Vex']
 const randomInt = n => Math.floor(Math.random() * n)
 export function cleanName(raw) {
@@ -37,7 +38,7 @@ export function cleanModel(v) { return Number.isInteger(+v) && +v>=0 && +v<=4 ? 
 // The server derives all mechanical values from these public preset IDs.
 // Kits are cosmetic. In ranked play the bike body is cosmetic as well.
 export function tune(mode,model) {
-  const base=MODES[modeOf(mode)], id=mode==='ranked' ? 0 : cleanModel(model)
+  const base=MODES[modeOf(mode)]||teamPace, id=mode==='ranked' ? 0 : cleanModel(model)
   const boost=Math.round(base.hz*base.boost)+(id===4 ? 2 : id===1 ? 1 : 0)
   const shield=Math.round(base.hz*base.shield)+(id===4 ? 2 : id===2 ? 1 : 0)
   const recharge=Math.round(base.hz*base.recharge*(id===4 ? .95 : id===3 ? .97 : 1))
@@ -79,7 +80,7 @@ export class World {
     this.map=this.pregame=null
     this.obstacles=[]
     this.mode=modeOf(mode)
-    this.pace=MODES[this.mode]
+    this.pace=MODES[this.mode]||teamPace
     this.hz=this.pace.hz
     this.tick = 0
     // One deadline for every round in the match, including its breaks.
@@ -512,6 +513,19 @@ export class World {
     // steering samples from slowing a turn or filling the discrete queue.
     if (Array.isArray(action)) {
       const [kind,value]=action
+      // A tap contains a bearing and a unique paint slot. Correct a
+      // small amount of travel in transit, then trace the ordinary beam.
+      // No client ever supplies a hit, damage or a world position.
+      if(kind===8 && action.length===2 && Number.isInteger(value) && value>=0 && value<24000){
+        let angle=(value%4000)/1000
+        for(const q of this.riders.values()){
+          if(q===p || q.color!==Math.floor(value/4000) || !this.alive(q))continue
+          const x=q.x-p.x,z=q.z-p.z
+          if(x*dx(angle)+z*dz(angle)>0 && Math.abs(x*dz(angle)-z*dx(angle))<=6)angle=bearing(x,z)
+          break
+        }
+        return this.command(p,[6,angle],seq)
+      }
       if (action.length!==2 || !Number.isFinite(value) || (kind!==5 && kind!==6 && kind!==7)) return false
       if (kind===5 ? Math.abs(value)>1 : value<0 || value>=4) return false
       if (this.pregame || this.result || !this.alive(p)) return true

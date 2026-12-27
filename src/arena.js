@@ -1,3 +1,4 @@
+import {Ground,isGround} from './ground.js'
 import {Party} from './party.js'
 import {Relay} from './relay.js'
 import { World, modeOf, MODES, CAPACITY, HEAT, MIN_SIZE } from './sim.js'
@@ -26,8 +27,8 @@ export class Arena {
         humans+=room.clients.size
         bots+=room.world.riders.size-room.clients.size
       }
-      return Response.json({mode,speed:MODES[mode].hz,humans,bots,rooms:this.rooms.size,
-        capacity:CAPACITY,remaining:HEAT,size:MIN_SIZE},{headers:{'Cache-Control':'no-store'}})
+      return Response.json({mode,speed:MODES[mode]?.hz??30,humans,bots,rooms:this.rooms.size,
+        capacity:CAPACITY,remaining:HEAT,size:isGround(mode)?32:MIN_SIZE},{headers:{'Cache-Control':'no-store'}})
     }
     if (url.pathname!=='/play' || request.method!=='GET' || request.headers.get('Upgrade')?.toLowerCase()!=='websocket')
       return new Response('WebSocket required',{status:426})
@@ -71,9 +72,10 @@ export class Room {
     socket.accept()
     const response = new Response(null,{status:101,webSocket:client})
     if (!this.world) {
-      this.world = new World(mode,{...this.options,pregame:true})
+      const Simulation=isGround(mode)?Ground:World
+      this.world = new Simulation(mode,{...this.options,pregame:true})
       this.hz=this.world.hz
-      this.interval=Math.max(2,Math.round(this.hz/10))
+      this.interval=this.world.ground?2:Math.max(2,Math.round(this.hz/10))
       this.world.populate()
     }
     // Never accept a name or profile from the request. The only identity is
@@ -120,7 +122,7 @@ export class Room {
     }
     state.tokens = Math.min(20,state.tokens + .040*(now-state.refill))
     state.refill = now
-    if (--state.tokens < 0 || typeof data !== 'string' || data.length > 12) {
+    if (--state.tokens < 0 || typeof data !== 'string' || data.length > (this.world?.ground?52:13)) {
       this.leave(ws,4008,'Input limit'); return
     }
     state.seen = now
@@ -138,12 +140,19 @@ export class Room {
       try { ws.send('!') } catch { this.leave(ws) }
       return
     }
+    if (this.world.ground) {
+      if (!this.world.command(state.p,data)) this.leave(ws,4002,'Invalid input')
+      return
+    }
     if (/^V[012]$/.test(data)) {
       this.world.vote(state.p,+data[1])
       return
     }
     let action,seq
-    if (/^[LRBFP][0-9]{1,6}$/.test(data)) {
+    const tap=/^T([0-9]{1,6}),([0-9]{1,5})$/.exec(data)
+    if(tap && +tap[2]<24000){
+      action=[8,+tap[2]];seq=+tap[1]
+    }else if (/^[LRBFP][0-9]{1,6}$/.test(data)) {
       action={L:-1,R:1,B:2,F:3,P:4}[data[0]]
       seq=Number(data.slice(1))
     } else {
@@ -189,6 +198,14 @@ export class Room {
     // and new wall until the next scheduled update. Batch simultaneous
     // changes, including crashes and self-clears, into one packet.
     const w=this.world
+    if(w.ground){
+      if(flush || w.events.length || this.phase!==w.phase || [...this.clients.values()].some(c=>c.initial)){
+        this.phase=w.phase
+        this.broadcast(now)
+      }
+      if(this.world)this.timer=setTimeout(()=>this.run(),Math.max(1,Math.round(this.due-Date.now())))
+      return
+    }
     if (!flush && (w.changes.events.length || w.changes.clears.length || this.round!==w.round || this.end!==w.roundEnd)) flush=true
     if (!flush) for (const c of this.clients.values()) {
       if (c.initial || c.sentAck!==c.p.ack || c.sentSteer!==c.p.steerSeq || c.sentFire!==c.p.fireSeq) {flush=true;break}
@@ -199,14 +216,15 @@ export class Room {
   broadcast(now) {
     this.round=this.world.round
     this.end=this.world.roundEnd
-    const delta = JSON.stringify(this.world.packet())
+    const shared=this.world.packet()
+    const delta = JSON.stringify(shared)
     // Defer removals so all sockets see a consistent snapshot, including
     // clients whose first full-state frame coincides with a disconnect.
     const dropped = []
     for (const [ws,c] of this.clients) {
       if (now-c.seen>20000 || ws.bufferedAmount > 262144 || ws.readyState!==1) { dropped.push(ws); continue }
       try {
-        ws.send(c.initial ? JSON.stringify({...this.world.packet(c.p.id),room:this.code}) : delta)
+        ws.send(c.initial ? JSON.stringify({...(this.world.ground?shared:this.world.packet(c.p.id)),id:c.p.id,room:this.code}) : delta)
         c.initial = false
         c.sentAck = c.p.ack
         c.sentSteer=c.p.steerSeq

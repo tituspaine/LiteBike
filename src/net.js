@@ -1,3 +1,5 @@
+import {Ground,isGround} from './ground.js'
+import {GroundView} from './ground-view.js'
 import { gun,choice,BLOCK_TIME,BLOCK_RECHARGE } from './combat.js'
 import { World, byScore, modeOf, MODES, HEAT, MIN_SIZE, cleanColor, cleanName, cleanStyle, cleanModel, cleanSide, tune, tier, byRating } from './sim.js'
 
@@ -313,17 +315,18 @@ export class View {
 export class Game {
   constructor({name='',color=0,offline=false,mode,model=0,kit=0,side=0,weapon=0,tuning=0,room='',party='',ticket=''}={}) {
     this.mode=modeOf(mode)
-    this.hz=MODES[this.mode].hz
+    this.ground=isGround(this.mode)
+    this.hz=this.ground?30:MODES[this.mode].hz
     this.name=cleanName(name)
     this.color=cleanColor(color)
     this.model=cleanModel(model)
     this.kit=cleanStyle(kit)
     this.side=cleanSide(side)
-    this.weapon=choice(weapon)
+    this.weapon=this.ground&&weapon===3?3:choice(weapon)
     this.tuning=this.mode==='ranked' ? 0 : choice(tuning)
     this.party=party;this.ticket=ticket
     this.room=room
-    this.view=new View(this.mode)
+    this.view=this.ground?new GroundView():new View(this.mode)
     this.status='connecting'
     this.ping=0
     this.seq=0
@@ -338,7 +341,7 @@ export class Game {
     this.status=status
     this.ping=0
     if (this.local) return
-    const w = new World(this.mode,{pregame:true})
+    const w = this.ground?new Ground(this.mode):new World(this.mode,{pregame:true})
     w.populate()
     const p = w.addHuman(this.name,this.color,this.model,this.kit,this.side,this.weapon,this.tuning)
     w.packet()
@@ -453,10 +456,19 @@ export class Game {
     }
     return true
   }
-  input(kind,value) {
+  groundInput(fire=0,reload=0,swap=0){
+    if(!this.ground||this.closed||!this.view.id)return
+    const v=this.view.stick
+    const msg='I'+[this.seq=this.seq%999999+1,Math.round(100*v.x),Math.round(100*v.z),Math.round(wrap(v.dir)*1000)%4000,fire,reload,swap,Math.max(-900,Math.min(900,Math.round(v.pitch*1000)))].join(',')
+    if(this.local)this.local.command(this.localP,msg)
+    else if(this.ws?.readyState===1&&this.ws.bufferedAmount<32768)this.ws.send(msg)
+  }
+  input(kind,value,slot) {
+    if(this.ground)return false
     const lane=kind==='steer'||kind==='heading'?1:kind==='aim'?2:0
     const a=kind==='heading'?7:lane===1?5:lane===2?6:actions[kind],t=now()
     if(lane && !Number.isFinite(value))return false
+    const tap=a===6&&Number.isInteger(slot)&&slot>=0&&slot<6
     if(a===5)value=Math.max(-100,Math.min(100,Math.round(value*100)))/100
     if(a===6||a===7)value=(Math.round(wrap(value)*1000)%4000)/1000
     if (this.local && !this.closed) this.advancePractice(t)
@@ -477,9 +489,9 @@ export class Game {
     }
     this.seq=this.seq%999999+1
     if (this.local) {
-      if (!this.local.command(this.localP,lane?[a,value]:a,this.seq)) return false
+      if (!this.local.command(this.localP,tap?[8,slot*4000+Math.round(value*1000)]:lane?[a,value]:a,this.seq)) return false
     } else if (this.status==='live' && this.ws?.readyState===1) {
-      this.ws.send(lane?(a===7?'H':a===5?'A':'G')+this.seq+','+Math.round(value*(a===5?100:1000)):codes[kind]+this.seq)
+      this.ws.send(tap?'T'+this.seq+','+(slot*4000+Math.round(value*1000)):lane?(a===7?'H':a===5?'A':'G')+this.seq+','+Math.round(value*(a===5?100:1000)):codes[kind]+this.seq)
     } else return false
     this.view.pending.push({seq:this.seq,lane,action:a,value,tick:this.view.time(t)})
     return true

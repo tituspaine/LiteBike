@@ -1,3 +1,5 @@
+import {isGround} from './ground.js'
+import {sites} from './space-kit.js'
 import { MAPS } from './prematch.js'
 import { TEAM_MODES } from './sim.js'
 
@@ -43,7 +45,7 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
         <input type="text" maxlength="320" placeholder="Paste room link or code" aria-label="Room link or code" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
         <button>Join</button>
       </form>
-      <p>Invite riders after creating a room. AI fills open seats. Choose Clan War, Hardpoint, Frontline or Capture the Flag for team play.</p>
+      <p>Invite riders after creating a room. AI fills open seats. Choose a racing or Space War playlist. Team modes support 1v1, 2v2 and 3v3.</p>
       <p class="pt-policy">Anyone with the link can join. Rank is a preference.</p>
     </div>
     <div class="pt-grid" hidden>
@@ -75,7 +77,7 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
     el('ol').append(row)
     return row.children
   })
-  modes.forEach((m,i)=>mode.add(new Option(names[i],m)))
+  modes.forEach((m,i)=>mode.add(new Option(isGround(m)?'Space War · '+names[i].replace(' 3v3',''):names[i],m)))
   for(const r of ['Any','Bronze','Silver','Gold','Platinum','Apex'])rank.add(new Option(r,r))
   let socket=null, state=null, code='',kind='private',side=0, timer, pulse, pending=false
   const valid=/^[a-f0-9]{32}$/
@@ -106,6 +108,9 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
       capacity.value=state.capacity
       side=me?.side||0
     }
+    const space=isGround(mode.value)
+    stage.options[0].text=space?'Random sector':'Player vote'
+    for(const m of MAPS)stage.options[m.id+1].text=space?sites[m.id]:m.name
     const clan=kind==='clan'
     const team=teamMode(),total=Number(capacity.value)
     const counts=[0,0,0]
@@ -113,7 +118,7 @@ export function staging({profile,modes,names,current,launch,invite,share,notify}
     const full=s=>s!==0 && counts[s]>=total/2
     for(const option of capacity.options){
       const n=Number(option.value)
-      option.text=team?n/2+'v'+n/2:n+' riders'
+      option.text=team?n/2+'v'+n/2:n+(space?' players':' riders')
       option.disabled=n<players.length
     }
     const locked=pending||(live&&!host)

@@ -1,0 +1,173 @@
+/* Home art direction. The camera frames the bike at 70% in landscape,
+   50% in portrait. Keep the model accessible for orbit and inspection. */
+body{
+  --home-ink:var(--accent);
+  --hq-x:max(4.3vw,calc(env(safe-area-inset-left) + 12px));
+  --hq-r:max(4.3vw,calc(env(safe-area-inset-right) + 12px));
+  --hq-y:max(3.3dvh,calc(env(safe-area-inset-top) + 6px));
+  --hq-b:max(3.3dvh,calc(env(safe-area-inset-bottom) + 6px));
+  --hq-button:clamp(42px,5.6dvh,53px);
+  --desk:min(35vw,47dvh,520px)
+}
+body.onfoot{--home-ink:#ff904f}
+body:not(.playing,.inspecting) #veil{
+ background:linear-gradient(90deg,#080b19f9,#080a17c2 26%,#0c0c153d 47%,transparent 65%),
+ linear-gradient(#04060ed6,transparent 21%,transparent 73%,#070916ed);
+}
+
+#flightDeck{left:var(--hq-x);right:var(--hq-r);top:var(--hq-y)}
+#identity{display:flex;align-items:center;text-align:left;gap:10px;min-height:42px;font-family:var(--ui);text-shadow:0 1px 6px #10102c}
+#identity .crashHelmet{background:#0909197d;color:var(--home-ink);stroke:none;width:var(--hq-button)!important;height:var(--hq-button)!important;border:1px solid #ffffff36;padding:3px;border-radius:50%}
+#identity .home-id{display:grid;gap:3px}
+#identity strong{font-size:clamp(16px,2dvh,23px);line-height:1;max-width:min(220px,21vw);text-overflow:ellipsis;overflow:hidden}
+#identity .home-id>span{display:flex;align-items:center;gap:7px;font-size:11px;font-variant-numeric:tabular-nums}
+#identity #profileLevel{color:var(--home-ink)}
+#identity #profileXP{display:block;font-size:inherit;color:#f5f7ff}
+#identity i{width:48px;height:3px;background:linear-gradient(to right,var(--home-ink) var(--level-progress,0%),#ffffff47 0);transform:skew(-18deg)}
+#identity .pencil{width:14px!important;height:14px!important;color:#c2c5de}
+#identity:hover .pencil{color:var(--home-ink)}
+#flightDeck .tools{gap:5px;text-shadow:0 1px 6px #010319}
+#flightDeck .tools .icon{width:var(--hq-button);height:var(--hq-button);backdrop-filter:none;background:#070c206e;border:1px solid #fff2;border-radius:50%}
+#flightDeck .tools .icon:hover{color:var(--home-ink);border-color:currentColor}
+#flightDeck .tools #resources{text-shadow:0 1px 4px #010319;width:auto;border:0;gap:9px;border-radius:0;padding:0 16px;margin-right:8px;font:700 15px var(--ui);color:var(--home-ink);background:none}
+#homeWallet{color:white}
+#online{text-shadow:0 1px 4px #010319;margin-right:0;padding-right:19px;border-right:1px solid #fff4;line-height:18px;font-size:11px;color:#e3e5f3}
+#lobby{padding:0;align-items:stretch;inset:calc(var(--hq-y) + var(--hq-button)) auto var(--hq-b) var(--hq-x);gap:clamp(16px,4.4dvh,48px);width:var(--desk)}
+#lobby .intro{display:block}
+#lobby h1{width:100%;height:auto;max-height:none;margin:0;filter:drop-shadow(0 5px 13px #0a0a2245)}
+#lobby h1 svg{height:auto;overflow:visible}
+#lobby #launch{width:100%;display:grid;gap:clamp(10px,1.9dvh,18px);padding:0}
+#launch .archetype{display:grid;grid-template-columns:.95fr 1.05fr;background:#070919ad;border-bottom:1px solid #fff4}
+.archetype button{height:clamp(48px,6.6dvh,65px);display:flex;position:relative;align-items:center;justify-content:center;gap:.6em;font:700 clamp(14px,min(1.24vw,2.2dvh),21px) var(--ui);letter-spacing:.06em;text-transform:uppercase;color:#e1e3ef}
+.archetype button svg{width:1.45em!important;height:1.32em!important;stroke-width:2!important}
+.archetype button[aria-pressed=true]{color:var(--home-ink);background:linear-gradient(transparent,color-mix(in srgb,var(--home-ink) 13%,transparent))}
+.archetype button[aria-pressed=true]:after{content:"";position:absolute;bottom:-1px;left:0;right:0;height:3px;background:currentColor;transform:skew(-22deg)}
+.archetype button[aria-pressed=false]:hover{background-color:#ffffff0d;color:white}
+#launch #choosers{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:9px;margin:0}
+#launch #choosers button{font-family:var(--ui);padding:0 2em 0 1em;display:flex;align-items:flex-start;flex-direction:column;justify-content:center;gap:4px;background:linear-gradient(110deg,#252b42b5,#191b3190);border:1px solid #f9faff33;border-radius:4px;min-height:clamp(60px,8.2dvh,84px)}
+#launch #choosers button:hover{border-color:var(--home-ink)}
+#launch #choosers small{display:block;margin:0;font-size:clamp(10px,1.3dvh,13px);text-transform:uppercase;line-height:1.1;letter-spacing:.16em;color:#bfc4d5}
+#launch #choosers b{font-size:clamp(14px,min(1.56vw,2.4dvh),23px);display:block;max-width:100%;text-overflow:ellipsis;overflow:hidden;line-height:1.15}
+#launch #choosers b::before{display:none}
+#launch #choosers svg{right:.65em;width:.92em!important;height:.92em!important}
+#lobby .intro p{display:block;text-wrap:pretty;font:500 clamp(13px,1.1vw,17px)/1.35 Space;color:#d3d5e0}
+#launch #play{margin:0;height:clamp(56px,8.5dvh,84px);font:700 italic clamp(20px,min(2.04vw,3.4dvh),32px) var(--ui);letter-spacing:.04em;background:var(--home-ink);color:#090c15;justify-content:flex-start;padding:0 7%;border-radius:2px;clip-path:polygon(0 0,100% 0,100% calc(100% - 15px),calc(100% - 15px) 100%,0 100%)}
+#launch #play:before{left:auto;right:0;width:44%;background:repeating-linear-gradient(115deg,transparent 0 4px,#0b0f21 4px 6px);mask-image:linear-gradient(to left,black,transparent)}
+#launch #play svg{width:1.58em!important;height:1em!important;stroke-width:3;transition:transform .18s}
+#launch #play:hover{filter:brightness(1.16)}
+#launch #play:focus-visible{outline:3px solid #090c15;outline-offset:-6px}
+#launch #play:hover svg{transform:translateX(4px)}
+#launch .links{gap:clamp(20px,2.7vw,44px);margin:0;justify-content:flex-start}
+#launch .links button{min-height:38px;color:#e5e6ef;font:700 clamp(13px,1.14vw,18px) var(--ui);letter-spacing:.02em}
+#launch .links button:hover{color:var(--home-ink)}
+#launch .links svg{color:#b9bed7}
+#rewards{top:auto;left:auto;right:var(--hq-r);bottom:var(--hq-b);gap:0;background:linear-gradient(108deg,#121322e0,#12142399);border:1px solid #fff2;border-radius:4px}
+#rewards :is(.icon,#garage,#rooms){text-align:center;background:none;backdrop-filter:none;gap:9px;display:flex;justify-content:center;align-items:center;color:white;border:0;border-radius:0;padding:0 min(1.5vw,28px);width:auto;font:700 clamp(14px,1.15vw,19px) var(--ui);letter-spacing:.025em;height:clamp(50px,7.3dvh,72px)}
+#rewards button+button{position:relative}
+#rewards button+button::before{content:"";position:absolute;left:0;height:35%;width:1px;background:#ffffff26}
+#rewards button:hover{color:var(--home-ink);background:#ffffff0c}
+#rewards #garageName,.onfoot #rewards :is(#viewBike,#garage),.onfoot #rewards #clan::before{display:none}
+#rewards button svg,#rewards #garage svg{display:block;color:var(--home-ink);width:1.42em!important;height:1.42em!important}
+#lobbyFooter{justify-content:flex-end;right:var(--hq-r);bottom:calc(var(--hq-b) + clamp(50px,7.3dvh,72px) + 20px)}
+#lobbyFooter .location svg{color:var(--home-ink)}
+#riderCard{padding:24px;width:min(410px,93vw);max-height:94dvh}
+#riderCard form{width:100%}
+#riderCard h2{margin:0 0 18px}
+#riderCard #closeCard{position:absolute;top:14px;right:14px;width:38px;height:38px}
+#riderCard :is(label,#paletteLabel){display:block;text-align:left;margin:0 0 9px}
+#riderCard .field{height:48px;margin-bottom:20px}
+#riderCard #colors{margin:0}
+#riderCard #colors button{height:33px}
+#riderCard #profile{display:flex;justify-content:center;font-size:13px;margin:10px auto -8px;letter-spacing:.02em}
+#riderCard #profile svg:last-child{width:14px!important}
+@media(orientation:landscape) and (max-height:700px),(orientation:landscape) and (max-width:950px){
+ body{--hq-x:max(4vw,calc(env(safe-area-inset-left) + 8px));--hq-r:max(3.5vw,calc(env(safe-area-inset-right) + 8px));--hq-button:clamp(36px,10.5dvh,44px);--desk:max(226px,min(38vw,355px))}
+ #lobby{gap:3dvh}
+ #lobby h1{width:min(88%,64dvh);height:min(22dvh,15vw)}
+ #lobby h1 svg{height:100%}
+ #lobby #launch{gap:clamp(5px,1.8dvh,10px)}
+ #lobby .intro.rule,#lobbyFooter{display:none}
+ .archetype button{font-size:clamp(12px,min(1.8vw,3.6dvh),16px);height:clamp(38px,11.5dvh,50px)}
+ #launch #choosers{gap:5px}
+ #launch #choosers button{min-height:clamp(44px,13.2dvh,60px);padding:0 18px 0 9px;gap:2px}
+ #launch #choosers b{font-size:clamp(12px,min(1.75vw,3.9dvh),17px)}
+ #launch #choosers small{font-size:9px}
+ #launch #choosers svg{right:5px;width:12px!important;height:12px!important}
+ #launch #play{height:clamp(44px,13dvh,59px);font-size:clamp(16px,4.7dvh,22px)}
+ #launch .links button{min-height:35px;font-size:13px;gap:7px}
+ #launch .links svg{width:16px!important;height:16px!important}
+ #launch .links{margin-top:-4px;gap:18px}
+ #rewards :is(.icon,#garage,#rooms){height:clamp(38px,11.5dvh,50px);padding:0 1.4vw;gap:6px;font-size:clamp(12px,1.62vw,15px)}
+ #flightDeck .tools{gap:3px}
+ #flightDeck .tools #resources{font-size:12px;gap:6px;padding:0 6px}
+ #flightDeck .tools .icon svg{width:19px!important;height:19px!important}
+ #online{font-size:10px;letter-spacing:.065em;margin-right:0;padding-right:10px}
+ #identity{gap:6px;min-height:var(--hq-button)}
+ #identity strong{font-size:15px}
+ #identity .home-id>span{font-size:10px}
+ #identity i{width:26px}
+ #identity .pencil{width:12px!important}
+}
+@media (orientation:landscape) and (max-height:376px){
+ #lobby{gap:2dvh}
+ #lobby h1{width:min(87%,63dvh);height:20dvh}
+ #riderCard{padding:12px 20px}
+ #riderCard #closeCard{top:6px;right:7px;width:32px;height:32px}
+ #riderCard h2{font-size:20px;margin-bottom:7px}
+ #riderCard #profile{margin:4px auto -7px}
+ #riderCard .field{margin-bottom:10px;height:37px}
+ #riderCard .go{margin-top:11px;height:38px}
+}
+@media (orientation:landscape) and (max-height:335px){
+ #lobby #launch{gap:5px}
+ #lobby h1{width:56dvh;height:16.6dvh}
+ #launch #play{height:40px}
+ #launch #choosers button{height:40px;min-height:40px}
+ #launch .links button{min-height:32px}
+}
+@media (orientation:landscape) and (max-width:725px){
+ #online{display:none}
+ #rewards button svg,#rewards #garage svg{width:16px!important;height:16px!important}
+ #rewards :is(.icon,#garage,#rooms){padding:0 1.05vw}
+ #rewards #viewBike svg,#identity .pencil{display:none}
+ #rewards :is(#clan,#rooms) svg{display:none}
+}
+@media(orientation:portrait){
+ body{--hq-x:max(5vw,env(safe-area-inset-left));--hq-r:max(5vw,env(safe-area-inset-right));--hq-button:clamp(36px,9vw,45px);--desk:min(89vw,470px);--hq-y:max(1.9dvh,env(safe-area-inset-top));--hq-b:max(1.7dvh,calc(env(safe-area-inset-bottom) + 3px))}
+ body:not(.playing,.inspecting) #veil{background:linear-gradient(#050714e0,transparent 27%,transparent 48%,#080818e8 62%,#080915fb 96%)}
+ #lobby{left:50%;transform:translateX(-50%);justify-content:space-between;top:calc(var(--hq-y) + var(--hq-button) + 1.5dvh);gap:0}
+ #lobby h1{width:min(28dvh,68vw);margin:auto;filter:drop-shadow(0 2px 8px #070719)}
+ #lobby .intro.rule{display:none}
+ #lobby #launch{gap:1.2dvh}
+ .archetype button{height:clamp(40px,6.2dvh,54px);font-size:clamp(13px,3.9vw,18px)}
+ #launch #choosers{gap:6px}
+ #launch #choosers button{min-height:clamp(46px,7dvh,64px);gap:3px;padding:0 24px 0 10px}
+ #launch #choosers small{font-size:10px}
+ #launch #choosers b{font-size:clamp(13px,3.95vw,20px)}
+ #launch #play{height:clamp(45px,7dvh,75px);font-size:clamp(17px,4.8vw,23px)}
+ #launch .links{justify-content:center;gap:24px;margin:-6px 0 0}
+ #launch .links button{min-height:36px}
+ #identity{gap:6px;min-height:var(--hq-button)}
+ #identity strong{font-size:15px;max-width:29vw}
+ #identity i{width:25px}
+ #identity .home-id>span{font-size:10px;gap:4px}
+ #identity .pencil{display:none}
+ #flightDeck .tools{gap:2px}
+ #flightDeck .tools #resources{font-size:11px;gap:5px;padding:0 6px;margin-right:0}
+ #flightDeck .tools .icon svg{width:18px!important;height:18px!important}
+ #rewards{right:50%;transform:translateX(50%);top:auto;bottom:calc(var(--hq-b) + clamp(40px,6.2dvh,54px) + clamp(46px,7dvh,64px) + clamp(45px,7dvh,75px) + 4.9dvh + 30px);max-width:96vw}
+ #rewards :is(.icon,#garage,#rooms){height:clamp(38px,5.7dvh,50px);padding:0 min(2.75vw,18px);font-size:clamp(12px,3.45vw,17px);gap:5px}
+ #rewards button svg,#rewards #garage svg{width:17px!important;height:17px!important}
+ #rewards #viewBike svg{display:none}
+}
+@media(orientation:portrait) and (max-width:360px){
+ #homeWallet{display:none}
+ #rewards :is(.icon,#garage,#rooms){padding:0 2vw}
+}
+@media (max-height:280px) and (orientation:landscape){
+ #lobby{top:calc(var(--hq-y) + 38px);bottom:6px;overflow:auto;pointer-events:auto}
+ #lobby h1{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+ #launch #play svg{transition:none}
+}

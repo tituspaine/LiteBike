@@ -1,11 +1,11 @@
-import { CAPACITY, MODES, TEAM_MODES } from './sim.js'
+import { CAPACITY, modeOf, TEAM_MODES } from './sim.js'
 
 // One ephemeral party per code-scoped Durable Object. Joining a lobby requires
 // the invitation code. Joining the actual match also requires a private ticket.
 const VALID=/^[a-f0-9]{32}$/
 const ranks=['Any','Bronze','Silver','Gold','Platinum','Apex']
 const token=()=>crypto.randomUUID().replaceAll('-','')
-const validMode=m=>typeof m==='string' && Object.hasOwn(MODES,m)
+const validMode=m=>modeOf(m)===m
 const validSettings=({mode,rank,capacity,map})=>validMode(mode) && ranks.includes(rank)
   && [2,4,CAPACITY].includes(capacity) && [null,0,1,2].includes(map)
 function send(ws,data) {

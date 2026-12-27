@@ -1,0 +1,93 @@
+/* Space War instruments. Leave the play surface underneath available for taps. */
+.onfoot #overlay,.onfoot #guide>:not(#spaceGuide),body:not(.onfoot) #spaceGuide,
+.onfoot.playing #hud :is(#dash,#weapons,#timing,#leftStats,#camera,#riderHint,#banner,#moveRest,#aimRest,#steering,#aiming,.turn){display:none!important}
+.onfoot #arsenal{--lime:#ffa25f;--accent:var(--lime)}
+#arsenal.spacesuit #gunList{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+#arsenal.spacesuit #tuningList:empty{display:none}
+#arsenal.spacesuit #tuningList .gearPart{font-size:13px;padding:9px 2px}
+#arsenal.spacesuit .gearPart{padding:12px 3px;font-size:clamp(12px,2vw,16px);min-width:0;white-space:normal}
+.spacesuit #gunList small{display:block;font:500 11px/1.25 Space;margin-top:5px}
+.spacesuit #gunList :disabled{opacity:.39}
+@media(max-width:480px){#arsenal.spacesuit #gunList{grid-template-columns:1fr 1fr}}
+.onfoot.playing #hud{--radius:clamp(68px,23dvh,132px);--amber:#ffad69;--panel:#090f19cb}
+.onfoot.playing #hud #map{inset:var(--top) auto auto var(--left);width:var(--radius);height:var(--radius);border:1px solid #fff6;border-radius:7%;opacity:.92;transform:none}
+.onfoot #hud .rightStats{z-index:2}
+#battleHUD,#battleHUD>*{position:absolute}
+#battleHUD{inset:0;--key:clamp(43px,11.5dvh,64px);--big:calc(1.57 * var(--key));--base:clamp(80px,25dvh,135px);--stickx:max(15vw,calc(var(--left) + var(--base)*.59));--sticky:max(23.5dvh,calc(var(--bottom) + var(--base)*.55))}
+#battleHUD :is(#scoreLine,#opNotice,#mission,#aimHint){left:50%;transform:translateX(-50%);text-align:center;white-space:nowrap}
+#scoreLine{top:var(--top);display:flex;align-items:center;background:var(--panel);border-radius:4px;overflow:hidden;font-size:clamp(17px,4.8dvh,29px);letter-spacing:.02em}
+#spaceTime{padding:.32em .66em}
+#scoreLine b{width:2.5em;padding:.32em .35em;background:#c9efff26;border-top:2px solid}
+#scoreLine #teamB{color:#ff7270;background:#ff453326}
+#mission,#opNotice,#aimHint{padding:6px 10px;border-radius:4px;background:var(--panel)}
+#mission{top:calc(var(--top) + clamp(34px,9.7dvh,56px));color:var(--amber)}
+#sectorHint{left:var(--left);top:calc(var(--top) + var(--radius) + 6px);font-size:.9em}
+#opNotice{bottom:62%;color:var(--amber);font-size:1.15em}
+#opNotice:empty{display:none}
+#aimHint{bottom:calc(var(--bottom) + 15dvh);font-size:clamp(9px,1.25vw,12px)}
+#cross,#hitMark{top:50%;left:50%;transform:translate(-50%,-50%);width:26px;height:26px;filter:drop-shadow(0 1px 1px #050910)}
+#cross:before,#cross:after,#hitMark:before,#hitMark:after{content:'';position:absolute;top:12px;left:0;width:100%;height:2px;background:linear-gradient(90deg,#fff 27%,transparent 27% 73%,#fff 73%)}
+#cross:after,#hitMark:after{transform:rotate(90deg)}
+#cross i{position:absolute;top:11px;left:11px;width:4px;height:4px;border-radius:50%;background:white}
+#battleHUD:not(.hit) :is(#hitMark,#hitNumber),#battleHUD:not(.scoped) #scopeLens{display:none}
+#hitMark{transform:translate(-50%,-50%) rotate(45deg) scale(1.6)}
+#hitNumber{left:calc(50% + 23px);bottom:calc(50% + 21px);font-size:1.45em;color:#ffbe82}
+#scopeLens,#damageShade{inset:0}
+#damageShade{background:radial-gradient(ellipse,#e1111100 44%,#e21111ce);opacity:0}
+#scopeLens{background:radial-gradient(circle,transparent 37vmin,#07101988 44vmin,#1a2934 44.3vmin,#050b12f9 45vmin)}
+#scopeLens:after,#scopeLens:before{content:'';position:absolute;inset:50% 0 0;height:1px;background:linear-gradient(90deg,#01060b 47%,transparent 47% 53%,#01060b 53%)}
+#scopeLens:after{inset:0 0 0 50%;width:1px;height:auto;background:linear-gradient(#01060b 46%,transparent 46% 54%,#01060b 54%)}
+#arm,#vitals{bottom:var(--bottom);display:flex;flex-direction:column;background:linear-gradient(90deg,#080e17df,#080e1766);gap:4px;padding:6px 10px;min-width:min(17vw,130px);border-left:2px solid #9ceeff}
+#vitals{left:30%}
+#arm{right:30%;border-color:var(--amber);color:var(--amber)}
+#armName{color:white}
+#lifeLabel,#ammo{font-size:clamp(16px,4.3dvh,25px);letter-spacing:.015em}
+#vitals>div{background:#ffffff36;height:4px}
+#vitals i{display:block;height:100%;background:#aeeaff;transform-origin:left}
+#spaceBase,#spaceStick{display:grid;place-items:center;border:1px solid #fff6;box-shadow:inset 0 0 24px #fff1;background:#10151e52;width:var(--base);height:var(--base);border-radius:50%;transform:translate(-50%,-50%)}
+#spaceBase{left:var(--stickx);top:calc(100% - var(--sticky))}
+#battleHUD:has(#spaceStick:not([hidden])) #spaceBase{visibility:hidden}
+#spaceBase i,#spaceStick i{width:43%;height:43%;border:1px solid #fff8;background:#ffffff29;border-radius:50%}
+#spaceStick i{background:#cfe7ff7a}
+#battleHUD button{border:1px solid #fffa;background:#0b101881;border-radius:50%;display:grid;place-items:center;width:var(--key);height:var(--key);padding:0}
+#battleHUD button svg{width:53%;height:53%;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.65}
+#battleHUD #shootKey{width:var(--big);height:var(--big);right:calc(var(--right) + var(--key)*.5);bottom:calc(var(--bottom) + var(--key)*1.28);color:#ffce9d;border:2px solid var(--amber);box-shadow:inset 0 0 0 4px #0d111877,inset 0 0 0 5px #ffb07560}
+#scopeKey{right:calc(var(--right) + var(--key)*2.32);bottom:calc(var(--bottom) + var(--key)*1.73)}
+#reloadKey{right:var(--right);bottom:var(--bottom)}
+#swapKey{right:calc(var(--right) + var(--key)*1.45);bottom:var(--bottom)}
+#battleHUD button:is(.held,:active,[aria-pressed=true]){background:var(--amber)!important;color:#0e1421!important}
+#battleHUD #lockKey,#battleHUD #opExit{width:auto;height:auto;padding:1em 1.2em;border-radius:4px;font:700 12px var(--ui);background:var(--panel)}
+#lockKey{bottom:var(--bottom);left:50%;transform:translateX(-50%)}
+#battleHUD.inactive>:is(button,#arm,#vitals,#spaceBase,#spaceStick,#cross,#aimHint,#opNotice){display:none}
+#opPhase{inset:0;display:flex;flex-direction:column;gap:1.6dvh;justify-content:center;align-items:center;background:radial-gradient(ellipse,#08101ad4,#080d18b0 53%,#060a0d50);animation:enterOps .28s ease-out}
+#opCaption,#opText{font-size:clamp(12px,2.6dvh,20px);letter-spacing:.13em}
+#opCaption{color:var(--amber)}
+#opTitle{font-size:clamp(36px,13dvh,116px);font-style:italic}
+#opRanks{font-size:clamp(12px,2.3dvh,18px);line-height:1.7}
+#opRanks div:first-child{color:var(--amber)}
+@keyframes enterOps{from{opacity:0}to{opacity:1}}
+@media(pointer:fine) and (hover:hover){
+ #battleHUD #spaceBase{display:none}
+ #battleHUD #vitals{left:var(--left)}
+ #battleHUD #arm{right:calc(var(--right) + var(--key)*3)}
+}
+@media(max-height:430px){
+ #arsenal.spacesuit{padding:14px 22px}
+ #arsenal.spacesuit h2{margin:0 0 4px}
+ #arsenal.spacesuit p{margin:8px auto}
+ #arsenal.spacesuit #saveGear{margin-top:4px;height:42px}
+ #battleHUD #vitals{left:28%}
+ #battleHUD #arm{right:29%}
+}
+#battleHUD.joining>:not(#opPhase){display:none}
+#incoming,#navArrow{left:50%;top:50%;border-radius:50%}
+#incoming{width:28vmin;height:28vmin;border-top:5px solid #ff4330}
+#navArrow{width:23vmin;height:23vmin}
+#navArrow i{display:block;margin:-5px auto 0;width:12px;height:9px;background:#ffb572;clip-path:polygon(0 100%,50% 0,100% 100%,50% 77%);filter:drop-shadow(0 1px 2px #000)}
+
+@media(orientation:landscape) and (max-height:360px){
+ #arsenal.spacesuit{padding:10px 18px}
+ #arsenal.spacesuit #gunList .gearPart{padding:7px 2px}
+ #arsenal.spacesuit p{margin:6px auto}
+ #arsenal.spacesuit #saveGear{height:38px;margin-top:2px}
+}

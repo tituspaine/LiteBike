@@ -2,9 +2,35 @@
 
 [Biker Lite](https://bikerlite.com/) · [Cloudflare direct link](https://lightbike.tituspainework.workers.dev/)
 
+Choose **Ride** for bike matches or **Space War** for first-person combat. Both play in landscape. The lobby remembers your last playlist in each. See the [design roadmap](ROADMAP.md) for proposed next steps.
+
+## Space War
+
+Select a playlist under **Mode**, pick a weapon and magazine in **Loadout**, then choose **Deploy** or **Practice**. In Rooms, the host can choose a sector or leave it random. Up to six players share a match. Open seats go to bots.
+
+| Playlist | Win condition |
+| --- | --- |
+| Hardpoint | Control the beacon for 75 seconds. It moves every 30 seconds. Contested time scores nothing. |
+| Team Clash | First team to 35 eliminations |
+| Free-for-all | First to 20 eliminations |
+| Snipers Only | First team to 25 eliminations, stock Atlas rifles only |
+
+The first team or player to reach the goal wins. At three minutes the higher score wins. In free-for-all, fewer deaths break a tie. Equal results are draws. The finish panel shows the three best performers and starts a rematch after nine seconds.
+
+- **Move and shoot.** Walk with the left thumb and drag on the right to look. Tap a visible enemy anywhere outside the controls or tap the environment to fire at that point. Hold and drag the trigger for sustained fire. The reticle toggles zoom, the circular arrow reloads and the paired arrows switch to a Talon sidearm. Choose look sensitivity in Settings.
+- **Desktop.** WASD moves. Click to aim at a point or press L for mouse look and fire at the crosshair. Use right-click or C to zoom, R to reload and X to switch weapons. Escape releases the mouse. Press it again for the menu.
+- **Build a loadout.** Vektor favors medium range, Kestrel fires fastest, Monsoon rewards close shots and the Atlas rail rifle penetrates light cover. Fast reload and extended magazines trade capacity for reload time. Each primary remembers its own choice on this device.
+- **Read the materials.** Shoot blue glass and striped panels to open routes. Heavy walls stop shots. The Atlas retains 81% of its damage through glass and 59% through a panel. Ordinary rounds stop at the first barrier even when they break it. Meridian Dock has glazed corridors, Frost Relay has long lanes and Solar Forge has narrow approaches to a central reactor.
+- **Stay alive.** Health starts regenerating after four seconds without damage. Return after three seconds with a 1.5-second shield that drops on firing. Red diamonds identify enemies and white dots identify teammates. The amber arrow points toward the Hardpoint.
+- **Progress.** Earn 10 XP per ten uncontested seconds on the point, plus normal KO and match rewards. Each weapon earns 50 bonus credits at 10, 30, 75 and 150 eliminations.
+
+The Space War simulation in `src/ground.js` runs at 30 Hz in practice and on Cloudflare. The server validates movement, traces shots and owns health, obstacles and results. It allows up to 100 ms of target history on the initial trigger press. Rewind excludes prior lives and targets that have reached cover. The browser predicts movement and first-shot feedback. WebGL uses the current rendering context. The 2D fallback uses a top-down view.
+
+## Ride
+
 Ride in landscape. Each rider has a unique trail color. Riding across your own trail clears it and starts a fresh one. You can also safely clear a teammate’s trail by crossing it, shooting it or hitting that rider with a shot. An enemy trail, shot, solid obstacle, arena boundary or hostile barrier can take a life. A three-second countdown and short shield protect each return.
 
-## Match flow
+## Ride match flow
 
 - **Vote.** Choose between two randomly drawn arenas in six seconds. Bots vote too. Ties resolve randomly. A private host can select the arena directly. Riders entering a match in progress join its current phase.
 - **Walkout.** The opposing riders enter first, followed by your side. Tunnel cameras show the equipped bikes, weapons and previous match stats. The countdown starts after both entrances. In 2D, the same lineups appear as stills.
@@ -15,14 +41,14 @@ Ride in landscape. Each rider has a unique trail color. Riding across your own t
 
 Swipe across the lobby bike to rotate it. Drag up or down to adjust elevation. Tap the bike or select **360°** to inspect the full model. Pinch or use the wheel to zoom. Use Pause spin for a fixed angle. Arrow keys adjust the angle and Escape returns to the lobby. The 2D fallback shows a still bike.
 
-## Controls
+## Ride controls
 
 | Action | Phone or tablet | Desktop |
 | --- | --- | --- |
-| Free steering | Point the left stick, then release to keep the current heading | Hold A or D |
+| Free steering | Ease left or right for a gentle turn, push farther for a tight one and release to go straight | Hold A or D |
 | Turn 90° | Swipe left or right on the left half in Swipes mode | Arrow keys |
 | Boost | Tap the lightning bolt | Space or left Shift |
-| Aim and shoot | Drag the right stick to fire continuously, or tap a point on the right half outside the stick | Point and hold the mouse button |
+| Aim and shoot | Tap a rider or name tag on either side, or drag the right stick to fire continuously | Point and hold the mouse button |
 | Forward fire | Hold the center of the right stick | Hold E |
 | Barrier | Tap the wall | R |
 | Camera | Camera button | C |
@@ -31,7 +57,7 @@ Swipe across the lobby bike to rotate it. Drag up or down to adjust elevation. T
 | Mute | Speaker | M |
 | Menu | Three bars | Esc |
 
-Both sticks work at the same time. The bike keeps moving. When you grab the left stick, its top points along the current view. Hold it to settle on a heading without spinning as the camera turns. Drag the right stick up to shoot ahead in chase view, down to fire behind you or sideways to fire across the track. In tactical view, up aims north. The minimap shows your firing direction. Switch to **Controls · Swipes** in Settings to swipe on the left while keeping free aim on the right.
+Both sticks work at the same time. The bike keeps moving. Smooth steering adjusts the turn rate with horizontal thumb travel. For an absolute direction, select Heading in Settings. Tactical view uses north as its fixed axis. Drag the right stick up to shoot ahead in chase view, down to fire behind you or sideways to fire across the track. In tactical view, up aims north. The minimap shows your firing direction. Switch to **Controls · Swipes** in Settings to swipe on the left while keeping free aim on the right.
 
 White circles and a white glow identify teammates. Red diamonds and a red glow mark opponents. The paint and trail colors still identify individual riders. In solo matches every other rider is an opponent.
 

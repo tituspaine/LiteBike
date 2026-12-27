@@ -1,3 +1,4 @@
+import {selectRider} from './target.js'
 import {Chase} from './dynamics.js'
 import {bearing,wrap,dx as vx,dz as vz} from './heading.js'
 import * as T from 'three'
@@ -342,6 +343,7 @@ export class Display{
   }
   // A touch stick is relative to the camera. For a mouse, project the
   // pointer through the camera onto the plane of the weapon muzzle.
+  pick(m,x,y){return selectRider(m,this.near,x,y)}
   aimAt(m,x,y,d){
     if(d!=null)return wrap((this.tactical?0:-this.angle*2/PI)+d)
     const c=this.camera
@@ -438,7 +440,9 @@ export class Display{
       if(tmp.z>1||tmp.z<0||Math.abs(tmp.x)>1.5||Math.abs(tmp.y)>1.3)continue
       const ally=!!m.team&&p.team===m.team
       const covered=d<=120**2&&!this.tactical&&!m.out&&coveredRider(f,m,p)
-      near.push({p,d,ally,covered,x:(tmp.x+1)*w/2,y:(1-tmp.y)*h/2-(this.tactical?20:0)})
+      const tagX=(tmp.x+1)*w/2,tagY=(1-tmp.y)*h/2-(this.tactical?20:0)
+      tmp.set(p.x,1.1,p.z).project(c)
+      near.push({p,d,ally,covered,x:tagX,y:tagY,bodyX:(tmp.x+1)*w/2,bodyY:(1-tmp.y)*h/2})
     }
     near.sort((a,b)=>a.d-b.d)
     ctx.textAlign='center';ctx.font=compact?'bold 10px Ox, sans-serif':'bold 12px Ox, sans-serif';ctx.textBaseline='middle'

@@ -44,7 +44,7 @@ export function bindSteering(surface,{enabled,swipeAnywhere,act,closePings,width
 // Each thumb owns its pointer until release, including a drag across the
 // midline. Start on a printed pad or place a floating stick anywhere else.
 export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,input,aimAt,stick,
-  pads=()=>null,width=()=>innerWidth,clock=()=>performance.now(),timers=globalThis}){
+  pads=()=>null,pick=()=>null,analog=()=>false,sensitivity=()=>1,width=()=>innerWidth,clock=()=>performance.now(),timers=globalThis}){
   const gestures={}
   const clearGestures=bindSteering(gestures,{enabled:()=>true,swipeAnywhere:()=>true,act,closePings:()=>false,width})
   const held=new Set()
@@ -73,7 +73,7 @@ export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,in
   function place(p,x,y){
     const dx=x-p.cx,dy=y-p.cy,d=Math.hypot(dx,dy)
     const limit=39/Math.max(39,d)
-    p.x=x;p.y=y
+    p.x=x;p.y=y;p.ax=dx*limit
     const live=d>=(p.angle==null?7:4)
     p.angle=live?bearing(dx,dy):null
     if(live)p.moved=true
@@ -84,11 +84,12 @@ export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,in
     // first round down the stick, never a stray forward round on touch-down.
     if(!p.active&&!released&&p.angle==null&&now-p.at<58)return
     p.active=true
-    const a=(p.mouse||(!p.onBase&&!p.moved))?aimAt(p.x,p.y):
+    const target=p.moved?null:p.target
+    const a=target?target.dir:(p.mouse||(!p.onBase&&!p.moved))?aimAt(p.x,p.y):
       p.angle==null?null:aimAt(null,null,p.angle)
     sight=a??'forward'
     if(a==null)input('fire')
-    else input('aim',a)
+    else input('aim',a,target?.color)
   }
   function update(now=clock()){
     if(!enabled()){
@@ -99,7 +100,13 @@ export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,in
     if(gun||held.has('KeyE'))watchTrigger()
     else releaseTimer()
     const keys=Number(held.has('KeyD'))-Number(held.has('KeyA'))
-    if(!keys&&drive?.angle!=null){
+    if(!keys&&drive&&analog()){
+      // Analog steering uses horizontal travel only. Small deflections
+      // make fine course corrections, the rim turns at full speed.
+      const v=drive.ax, magnitude=Math.min(1,Math.max(0,(Math.abs(v)-3.5)/34))
+      const power=magnitude*(.58+.42*magnitude)*sensitivity()
+      send('steer',Math.round(Math.sign(v)*Math.min(1,power)*100)/100||0,now)
+    }else if(!keys&&drive?.angle!=null){
       // Anchor north at grab time so the chase camera can't feed its own
       // rotation back into the stick. Holding east settles at one heading.
       const value=Math.round(wrap(drive.north+drive.angle)*500)%2000/500
@@ -112,16 +119,24 @@ export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,in
   function down(e,button=false){
     if(e.button>0||!enabled()||closePings())return
     const x=e.clientX,y=e.clientY,mouse=e.pointerType==='mouse'&&!button
-    const left=!button&&!mouse&&x<width()*.5
+    const isLeft=!button&&!mouse&&x<width()*.5
+    const pad=isLeft&&pads(true)
+    const inDrive=pad&&Math.hypot(x-pad.x,y-pad.y)<=pad.r+6
+    const target=button||inDrive?null:pick(x,y)
+    const left=isLeft&&!target&&!drive
+    if(!left&&gun){
+      if(target)input('aim',target.dir,target.color)
+      return
+    }
     const el=button?fire:surface
     if(e.pointerType==='touch'||button)e.preventDefault?.()
     if(left&&swipeAnywhere()){
       gestures.onpointerdown(e)
     }else{
       if(left?drive:gun)return
-      const base=!mouse&&!button&&pads(left)
+      const base=!mouse&&!button&&!target&&(left?pad:pads(false))
       const onBase=button||!!(base&&Math.hypot(x-base.x,y-base.y)<=base.r+6)
-      const p={id:e.pointerId,x,y,mouse,at:clock(),active:button||mouse,
+      const p={id:e.pointerId,x,y,mouse,target,at:clock(),active:button||mouse||!!target,
         cx:onBase&&base?base.x:x,cy:onBase&&base?base.y:y,onBase,angle:null}
       if(left){
         p.north=aimAt(null,null,0)??0
@@ -136,7 +151,7 @@ export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,in
     if(!enabled())return
     const p=drive?.id===e.pointerId?drive:gun?.id===e.pointerId?gun:null
     if(!p){gestures.onpointermove(e);return}
-    if(p.mouse){p.x=e.clientX;p.y=e.clientY;return}
+    if(p.mouse){p.x=e.clientX;p.y=e.clientY;p.target=pick(p.x,p.y);return}
     place(p,e.clientX,e.clientY)
     update()
   }
@@ -149,7 +164,10 @@ export function bindRiding(surface,fire,{enabled,swipeAnywhere,act,closePings,in
       return
     }
     const left=p===drive
-    if(left)drive=null
+    if(left){
+      if(up&&analog()&&!p.moved&&!p.onBase&&clock()-p.at<260)input('aim',aimAt(p.x,p.y))
+      drive=null
+    }
     else{
       if(up&&!p.active){
         place(p,e.clientX,e.clientY)

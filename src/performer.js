@@ -390,5 +390,41 @@ export function performer(){
       limb(arm,forearm,joint,target,.381,pole.set(sign*(.52+.36*lean),-.52+.22*lean,.73))
     }
   }
-  return {group,pose,root,helmet,slider,boots:limbs.map(p=>p.boot)}
+  // The same pressure suit is used on foot. The grips are transformed
+  // from the equipped weapon mount so the hands follow aim and recoil.
+  function groundPose(color,phase,speed,breath,pitch,mount,support,side,hero=false){
+    paint.set(color)
+    pulse.value=.6+.4*Math.sin(3*breath)
+    const wave=Math.sin(phase),bounce=Math.cos(phase*2)*speed
+    root.set(.035*wave*speed,.994-.035*bounce+.008*Math.sin(breath*2.1),.05)
+    mesh.boundingSphere.center.copy(root)
+    pelvis.rotation.set(0,.2+.145*wave*speed,0)
+    torso.position.copy(root)
+    torso.rotation.set(-.12+.33*pitch-.12*speed,.22+.05*wave*speed,.03,'YXZ')
+    local(helmet.position,0,.847,-.068)
+    helmet.rotation.set(pitch-.09,hero?-.21+.12*Math.sin(breath*.64):.04*wave*speed,-.023,'YXZ')
+    local(zip.position,0,.148,-.181)
+    zip.quaternion.copy(torso.quaternion)
+    zip.rotateX(-.081)
+    zip.scale.y=.45
+    local(slider.position,0,.581,-.227)
+    slider.quaternion.copy(torso.quaternion)
+    for(const {sign,thigh,shin,boot,arm,forearm,hand} of limbs){
+      const f=wave*sign,lift=Math.max(0,Math.cos(phase)*sign)*speed
+      target.set(sign*.19,.106+.26*lift,.014+sign*.16*(1-speed)-.395*f*speed)
+      target.x+=f*speed*side*.29
+      boot.position.copy(target)
+      boot.rotation.set(-.4*lift,-sign*.12,0)
+      joint.set(sign*.151,0,0).applyQuaternion(pelvis.quaternion).add(root)
+      limb(thigh,shin,joint,target,.52,pole.set(sign*.21,0,-1))
+      target.set(sign>0?0:-.019,sign>0?-.086:-.062,sign>0?0:-support)
+      target.applyQuaternion(mount.quaternion).add(mount.position)
+      hand.position.copy(target)
+      hand.quaternion.copy(mount.quaternion)
+      hand.rotateZ(sign>0?.11:1.03)
+      local(joint,sign*.263,.589,0)
+      limb(arm,forearm,joint,target,.382,pole.set(sign*.5,-.96,.25))
+    }
+  }
+  return {group,pose,groundPose,root,helmet,slider,boots:limbs.map(p=>p.boot)}
 }

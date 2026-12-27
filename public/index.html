@@ -43,46 +43,72 @@
   <div id="lens"><button id="farther" aria-label="Zoom out">−</button><button id="nearer" aria-label="Zoom in">+</button><button id="autoSpin">Pause spin</button><button id="viewReset">Reset</button></div>
   <span id="studioTip">DRAG TO ROTATE   /   PINCH OR SCROLL TO ZOOM</span>
 </section>
-<header>
-<button id="profile" aria-label="Local profile and sign-in" title="Local profile and sign-in"><svg><use href="#person"/></svg><span id="profileLevel">LV 1</span><i></i><span id="profileXP">0 XP</span></button>
+<header id="flightDeck">
+<button id="identity" aria-label="Edit callsign and trail color" title="Edit callsign and trail color">
+  <svg class="crashHelmet" viewBox="0 0 48 48" aria-hidden="true">
+    <path fill="currentColor" d="M5 26C5 7 19 3 28 5q13 2 16 15l-6 8 4 9-8 5-23-6z"/>
+    <path fill="#0c1020" d="M17 18l27 2-6 9-11 1-9-5zm-7 7 5-4 1 7-4 2zm19 10 11-2 1 2-9 3z"/>
+    <path fill="#fff" d="M11 18Q17 4 33 9 18 10 11 18m11 2 19 1-12 2z"/>
+  </svg>
+  <span class="home-id"><strong id="callsign"></strong><span><b id="profileLevel">LV 1</b><i></i><b id="profileXP">0 XP</b></span></span>
+  <svg class="pencil" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4 4 4M4 21l5-1L22 7 17 2 4 15z"/></svg>
+</button>
 <div class="tools">
-<span id="online"><i></i><b id="presence">CHECKING GRID</b></span>
-<button id="viewBike" class="icon" title="Inspect and rotate bike" aria-label="Inspect and rotate bike" hidden><svg viewBox="0 0 28 24"><path d="M6 10C0 12 1 18 14 18S28 12 22 10M10 15l4 3-4 3"/></svg>360°</button><button id="lobbyChat" class="icon" aria-label="Chat" title="Chat"><svg><use href="#talk"/></svg></button>
-<button id="settings" class="icon" aria-label="Settings" title="Settings"><svg><use href="#config"/></svg></button>
-<button id="screen" class="icon" aria-label="Toggle fullscreen" title="Fullscreen"><svg><use href="#expand"/></svg></button>
+  <span id="online"><i></i><b id="presence">CHECKING GRID</b></span>
+  <button id="resources" class="icon" title="Rewards and resources" aria-label="Rewards and resources"><svg viewBox="0 0 24 24"><path d="M3 8h18v4H3zM5 12v9h14v-9M12 8v13M12 8C1 8 7-3 12 8c5-11 11 0 0 0Z"/></svg><span id="homeWallet">0 CR</span></button>
+  <button id="lobbyChat" class="icon" aria-label="Chat" title="Chat"><svg><use href="#talk"/></svg></button>
+  <button id="settings" class="icon" aria-label="Settings" title="Settings"><svg><use href="#config"/></svg></button>
+  <button id="screen" class="icon" aria-label="Toggle fullscreen" title="Fullscreen"><svg><use href="#expand"/></svg></button>
 </div>
 </header>
 <main id="lobby">
 <section class="intro">
-<div class="kicker"><em></em> MULTIPLAYER ARENA</div>
 <h1 aria-label="Biker Lite">
-<svg viewBox="0 0 657 83" preserveAspectRatio="none" aria-hidden="true">
-<g transform="translate(18,2) skewX(-13)" fill="#fff" fill-rule="evenodd">
+<svg viewBox="0 0 386 176" preserveAspectRatio="none" aria-hidden="true">
+<g transform="translate(36,3) skewX(-13)" fill="#fff" fill-rule="evenodd">
 <path d="M0 0H58L70 12V32L62 39L71 47V66L59 78H0ZM22 17V31H46L49 28V20L46 17ZM22 47V61H47L50 58V50L47 47Z"/>
 <path d="M78 0H101V78H78ZM109 0H132V29L161 0H187L151 38L189 78H159L132 49V78H109ZM195 0H260V18H217V30H253V47H217V60H260V78H195Z"/>
 <path d="M268 0H327L340 13V42L326 54L345 78H318L300 55H290V78H268ZM290 18V37H315L318 34V21L315 18Z"/>
-<g fill="var(--accent)">
+</g>
+<g transform="translate(-344,91) skewX(-13)" fill="var(--home-ink)">
 <path d="M366 0H389V58H428V78H366ZM435 0H458V78H435ZM465 0H544V20H516V78H493V20H465ZM552 0H623V18H574V30H617V47H574V60H625V78H552Z"/>
-</g></g></svg></h1>
-<p>Three minutes. First to five KOs wins the round.</p>
+<path d="M641 0h27l-12 78h-27zm37 0h19l-12 78h-19zm29 0h14l-12 78h-14z"/></g>
+</svg></h1>
 </section>
 <form id="launch" autocomplete="off">
-<label for="pilot">CALLSIGN</label>
-<div class="field"><svg><use href="#person"/></svg><input id="pilot" type="text" maxlength="14" placeholder="Enter callsign" spellcheck="false" autocapitalize="off" enterkeyhint="done"><button type="button" id="random" aria-label="Random callsign" title="Random callsign"><svg><use href="#shuffle"/></svg></button></div>
-<div id="paletteLabel">TRAIL COLOR <span id="colorName">VOLT</span></div>
-<div id="colors" role="group" aria-labelledby="paletteLabel"></div>
-<div id="choosers"><button type="button" id="mode"><small>MODE</small><b>Multiplayer</b><svg><use href="#chev"/></svg></button><button type="button" id="stage"><small>LOADOUT</small><b>Pulse</b><svg><use href="#chev"/></svg></button></div>
-<button class="go" id="play" type="submit" disabled><span>ENTER ARENA</span><svg><use href="#double"/></svg></button>
-<div class="links"><button type="button" id="help"><svg><use href="#book"/></svg>How to play</button><span></span><button id="practice" type="button" disabled><svg><use href="#target"/></svg>Practice</button></div>
+  <div class="archetype" role="group" aria-label="Play style">
+    <button id="rideTab" type="button" aria-pressed="true"><svg viewBox="0 0 36 22"><circle cx="7" cy="15" r="5.6"/><circle cx="29" cy="15" r="5.6"/><path d="m7 15 7-6 6 6H7M3 5l11 4 4-3h7m-5 9 6-8m3 8L23 2h-4"/></svg>Ride</button>
+    <button id="footTab" type="button" aria-pressed="false"><svg viewBox="0 0 28 26"><path d="m14 1 12 21-12-6-12 6zM14 9v7m-3 5-1 3m7-3 1 3"/></svg>Space war</button>
+  </div>
+  <div id="choosers">
+    <button type="button" id="mode"><small>Mode</small><b>Multiplayer</b><svg><use href="#chev"/></svg></button>
+    <button type="button" id="stage"><small>Loadout</small><b>Pulse</b><svg><use href="#chev"/></svg></button>
+  </div>
+  <div class="intro rule"><p>Three minutes. First to five KOs wins the round.</p></div>
+  <button class="go" id="play" type="submit" disabled><span>ENTER ARENA</span><svg viewBox="0 0 44 24" aria-hidden="true"><path d="M1 12h39M29 2l11 10-11 10"/></svg></button>
+  <div class="links"><button id="practice" type="button" disabled><svg><use href="#target"/></svg>Practice</button><button type="button" id="help"><svg><use href="#book"/></svg>How to play</button></div>
 </form>
 </main>
 <div id="rewards">
-<button id="resources" class="icon" title="Rewards and resources" aria-label="Rewards and resources"><svg viewBox="0 0 24 24"><path d="M3 8h18v4H3zM5 12v9h14v-9M12 8v13M12 8C1 8 7-3 12 8c5-11 11 0 0 0Z"/></svg></button>
-<button id="clan" class="icon" title="Bike clans" aria-label="Bike clans"><svg viewBox="0 0 24 24"><path d="m12 2 8 3v7c0 4-3 7-8 10-5-3-8-6-8-10V5zM8 12l4-4 4 4m-8 4 4-4 4 4"/></svg></button>
-<button id="rooms" title="Host a room" aria-label="Host a room"><svg viewBox="0 0 24 24"><circle cx="9" cy="7" r="3.5"/><path d="M2 20v-2c0-6 14-6 14 0v2M16 9h7m-3.5-3.5v7"/></svg>ROOMS</button>
-<button id="garage" aria-label="Open garage"><svg viewBox="0 0 24 24"><path d="m3 10 9-6 9 6v10h-4v-8H7v8H3zM10 16h4m-4 4h4"/></svg><div>GARAGE<small id="garageName"></small></div><svg><use href="#chev"/></svg></button>
-</div><dialog id="garagePanel"><button class="icon" id="garageExit" aria-label="Close garage"><svg><use href="#close"/></svg></button><div class="kicker"><em></em> GARAGE</div><h2 id="funds"></h2><div id="record"></div><h3>Chassis</h3><div id="models"></div><h3>Upgrade</h3><div id="kits"></div><p id="specs"></p><p id="special"></p><button id="equip" class="go"></button></dialog>
-<footer><div class="keyguide"><kbd>←</kbd><kbd>→</kbd> TURN <s></s><kbd>SPACE</kbd> BOOST <s></s><kbd>E</kbd> FIRE <s></s><kbd>R</kbd> BLOCK <s></s><kbd>C</kbd> CAMERA</div><div class="location"><svg><use href="#pin"/></svg><span id="sector">SECTOR 01</span> <i></i> <b id="locationTitle">NOVA CITY</b></div></footer>
+<button id="viewBike" class="icon" title="Inspect and rotate bike" aria-label="Inspect and rotate bike" hidden><svg viewBox="0 0 28 24"><path d="M6 10C0 12 1 18 14 18S28 12 22 10M10 15l4 3-4 3"/></svg>360°</button>
+<button id="garage" aria-label="Open garage"><svg viewBox="0 0 24 24"><path d="m3 10 9-6 9 6v10h-4v-8H7v8H3zM10 16h4m-4 4h4"/></svg><div>Garage<small id="garageName"></small></div></button>
+<button id="clan" class="icon" title="Bike clans" aria-label="Bike clans"><svg viewBox="0 0 24 24"><path d="m12 2 8 3v7c0 4-3 7-8 10-5-3-8-6-8-10V5zM8 12l4-4 4 4m-8 4 4-4 4 4"/></svg>Clan</button>
+<button id="rooms" title="Host a room" aria-label="Host a room"><svg viewBox="0 0 24 24"><circle cx="9" cy="7" r="3.5"/><path d="M2 20v-2c0-6 14-6 14 0v2M16 9h7m-3.5-3.5v7"/></svg>Rooms</button>
+</div>
+<dialog id="riderCard" aria-labelledby="cardHeading">
+  <button class="icon x" id="closeCard" aria-label="Close"><svg><use href="#close"/></svg></button>
+  <h2 id="cardHeading">My rider</h2>
+  <form method="dialog" autocomplete="off">
+    <label for="pilot">CALLSIGN</label>
+    <div class="field"><svg><use href="#person"/></svg><input id="pilot" type="text" maxlength="14" placeholder="Enter callsign" spellcheck="false" autocapitalize="off" enterkeyhint="done"><button type="button" id="random" aria-label="Random callsign" title="Random callsign"><svg><use href="#shuffle"/></svg></button></div>
+    <div id="paletteLabel">TRAIL COLOR <span id="colorName">VOLT</span></div>
+    <div id="colors" role="group" aria-labelledby="paletteLabel"></div>
+    <button class="go" type="submit">Done</button>
+  </form>
+  <button id="profile" aria-label="Local profile and sign-in"><svg><use href="#person"/></svg>Local profile and sign-in <svg><use href="#chev"/></svg></button>
+</dialog>
+<dialog id="garagePanel"><button class="icon" id="garageExit" aria-label="Close garage"><svg><use href="#close"/></svg></button><div class="kicker"><em></em> GARAGE</div><h2 id="funds"></h2><div id="record"></div><h3>Chassis</h3><div id="models"></div><h3>Upgrade</h3><div id="kits"></div><p id="specs"></p><p id="special"></p><button id="equip" class="go"></button></dialog>
+<footer id="lobbyFooter"><div class="location"><svg><use href="#pin"/></svg><span id="sector">SECTOR 01</span> <i></i> <b id="locationTitle">NOVA CITY</b></div></footer>
 <div id="hud" hidden>
 <div id="leftStats">
  <div class="score"><svg><use href="#target"/></svg><b id="kos">0</b> KO <i></i><b id="rank">—</b> RANK</div>
@@ -164,10 +190,13 @@
 <dialog id="info">
 <button class="icon" id="dismiss" aria-label="Close"><svg><use href="#close"/></svg></button>
 <div class="kicker"><em></em> Biker Lite</div><h2 id="heading">How to play</h2>
-<div id="guide"><p>Every rider has a unique color. Cross your own trail or a teammate’s to erase it safely. Shooting a teammate clears their line. An enemy trail, enemy fire, solid cover or the boundary costs a life. Return after three seconds with a short shield.</p>
+<div id="guide"><div id="spaceGuide"><p>Move with the left stick. Drag on the right to look. Tap any visible enemy or a piece of cover to shoot. Hold the trigger and drag for sustained fire. Scope in for more precision.</p>
+<p>Glass shatters. Striped panels break under fire. Use the Atlas rail rifle to hit enemies through light cover. Heavy bulkheads stop every weapon. White markers are friendly, red diamonds are hostile.</p>
+<p>Hold the rotating Hardpoint to score. Earn 10 XP per KO or ten seconds held. At 10, 30, 75 and 150 KOs with a weapon you earn 50 CR.</p>
+<p class="sub">WASD to move · L for mouse look · Click or Space to fire · C or right-click to scope · R to reload · X for sidearm · Esc to release the mouse</p></div><p>Every rider has a unique color. Cross your own trail or a teammate’s to erase it safely. Shooting a teammate clears their line. An enemy trail, enemy fire, solid cover or the boundary costs a life. Return after three seconds with a short shield.</p>
 <p>The three-minute match clock keeps running between rounds. A solo rider needs five KOs to win a round. A team needs eight. Solo riders start with four lives each and teams share twelve. Eliminate the opposition to win early. Most round wins takes the match. Points and KOs break ties. The MVP replay celebrates the top individual performance.</p>
-<div class="commands"><span>Steer</span><b>Point the left stick or hold A / D</b><span>Turn 90°</span><b>Left-side swipe in Swipes mode or arrow keys</b><span>Boost</span><b>Tap the bolt or press Space</b><span>Aim and fire</span><b>Point the right stick or hold the mouse button</b><span>Rapid fire</span><b>Hold the right stick or E</b><span>Barrier</span><b>Tap the barrier or press R</b><span>Camera</span><b>C or camera button</b><span>Friends / voice</span><b>F or chat button</b><span>Menu</span><b>Esc or menu button</b></div>
-<p class="sub">Hold your phone sideways. Point the left stick to choose a heading. Lift to ride straight. The right stick fires in any direction, even behind you. Hold its center to fire ahead, or tap a target on the right side. Aim up for the camera’s forward direction. Tactical view faces north. White rings mark teammates and red diamonds mark opponents. Shots stop at trails and cover. Shields prevent firing. Your barrier can knock you out. Choose weapons in Loadout. Switch to Swipes in Settings for classic turns on the left. Press Q for quick chat. Ranked auto-pairs rivals for 30s. KOs score 2, rival KOs score 3. Fewer deaths break ties. Session ratings reset on exit. Cyan is Dawn, pink is Dusk. Use the map to find flags and control zones.</p></div>
+<div class="commands"><span>Steer</span><b>Move the stick left or right, or hold A / D</b><span>Turn 90°</span><b>Left-side swipe in Swipes mode or arrow keys</b><span>Boost</span><b>Tap the bolt or press Space</b><span>Aim and fire</span><b>Tap a rider, drag the right stick or hold the mouse button</b><span>Rapid fire</span><b>Hold the right stick or E</b><span>Barrier</span><b>Tap the barrier or press R</b><span>Camera</span><b>C or camera button</b><span>Friends / voice</span><b>F or chat button</b><span>Menu</span><b>Esc or menu button</b></div>
+<p class="sub">Hold your phone sideways. Push left or right to steer. Move further for tighter turns. Lift to ride straight. The right stick fires in any direction, even behind you. Hold its center to fire ahead, or tap a rider on either side. Aim up for the camera’s forward direction. Tactical view faces north. White rings mark teammates and red diamonds mark opponents. Shots stop at trails and cover. Shields prevent firing. Your barrier can knock you out. Choose weapons in Loadout. Switch to Swipes in Settings for classic turns on the left. Press Q for quick chat. Ranked auto-pairs rivals for 30s. KOs score 2, rival KOs score 3. Fewer deaths break ties. Session ratings reset on exit. Cyan is Dawn, pink is Dusk. Use the map to find flags and control zones.</p></div>
 <div id="choices" hidden></div><div id="liveOptions" hidden><div id="sessionStats" hidden></div><p id="liveNote"></p><div id="musicMix">
 <label>Lobby music <output for="lobbyMusic" id="lobbyMusicLevel"></output><input type="range" id="lobbyMusic" aria-label="Lobby music volume" min="0" max="100" step="1" value="38"></label>
 <label>Battle music <output for="battleMusic" id="battleMusicLevel"></output><input type="range" id="battleMusic" aria-label="Battle music volume" min="0" max="100" step="1" value="25"></label>

@@ -1,3 +1,4 @@
+import {selectRider} from './target.js'
 import {tracer} from './highlight.js'
 import {riderTag,signalLight} from './effects.js'
 
@@ -92,7 +93,7 @@ export class Fallback {
     root.replaceChildren(el)
     this.c=el.getContext('2d',{alpha:false})
     this.shots=[]
-    this.tags=new Float32Array(18)
+    this.tags=new Float32Array(18);this.near=[]
     this.tactical=false
     this.tint(color);this.resize()
   }
@@ -101,6 +102,7 @@ export class Fallback {
     dock(canvas.getContext('2d'),640,320,colors[entry.color],true)
   }
   setQuality(q){this.quality=q;this.resize()}
+  pick(m,x,y){return selectRider(m,this.near,x,y)}
   resize(){
     this.w=innerWidth;this.h=innerHeight
     this.scale=Math.min(devicePixelRatio,this.quality==='Low'?1:2)
@@ -182,6 +184,7 @@ export class Fallback {
         tracer(c,shot.weapon,colors[shot.color],x,z,x2,z2,Math.max(1.4,3.8/zoom),t-time,hit)
     }
     c.restore()
+    this.near.length=0
     let tagged=0
     for(const p of f.players){
       if(p.dead||p.out)continue
@@ -195,6 +198,7 @@ export class Fallback {
         // the playing surface, respecting each rider's original paint.
         signalLight(c,ally,0,0,far?28:51)
         const offset=far?14:24
+        this.near.push({p,x,y:y-offset,bodyY:y})
         const floor=x<w*.21?Math.max(78,h*.25):Math.max(61,h*.15)
         if(y-offset>floor+6){
           c.font='bold 11px Ox, sans-serif';c.textAlign='center';c.textBaseline='middle'

@@ -1,3 +1,10 @@
+import {setupHome} from './home.js'
+import {battleModes,playlists,rules,armory} from './space-kit.js'
+import {isGround,guns} from './ground.js'
+import {GroundArt} from './ground-art.js'
+import {spaceHUD,flatSpace} from './space-ui.js'
+import {footControls} from './space-controls.js'
+import {bearing} from './heading.js'
 import {showroomControls} from './showroom.js'
 import {bindRiding,guardGestures} from './steering.js'
 import {Pacing} from './pacing.js'
@@ -20,6 +27,7 @@ const $=id=>document.getElementById(id), doc=document, css=doc.documentElement.s
 const colorNames=['Volt','Plasma','Cobalt','Ultraviolet','Pulse','Solar']
 const modes=['easy','multiplayer','fast','hyper','ranked','hardpoint','ctf','frontline','war'], names=['Easy','Multiplayer','Fast','Hyper Mode','Ranked','Hardpoint','Capture the Flag','Frontline','Clan War']
 const descriptions=['72 km/h · Gentle turns and calmer bots','108 km/h · Six-rider free-for-all','155 km/h · Quick reflexes','205 km/h · Wide chase view and 410 km/h boost','Automatic 30s rival duels. Equal bikes. Every KO earns 2 points, your rival earns you 3.','3v3 · Hold the beacon to earn points.','3v3 · Steal their flag and bring it home.','3v3 · Capture two posts to push the line.','3v3 · First team to eight KOs wins the round.']
+modes.push(...battleModes);names.push(...playlists);descriptions.push(...rules)
 const stages=MAPS.map(m=>m.name)
 const bikes=['R-07','Kestrel','Bastion','Specter','Apex'], kits=['Stock','Pulse rims','Ion fins','Twin jets']
 const teamNames=['Neutral','Dawn','Dusk'], teams=['#fff','#23e3ff','#ff577b']
@@ -93,9 +101,37 @@ async function online(){
     $('presence').textContent=s.humans?s.humans+' ONLINE':'GRID ONLINE';$('online').style.setProperty('--dot','#c2ff36')
   }catch{if(id===version){$('presence').textContent='OFFLINE';$('online').style.setProperty('--dot','#ffad77')}}
 }
+let art,foot,hudSpace,previewGun=null
+function getArt(){
+  if(!display.renderer)return null
+  if(art?.renderer!==display.renderer)art=new GroundArt(display.renderer)
+  return art
+}
+function toggleStyle(space){
+  if(game||isGround(mode)===space)return
+  closeStudio()
+  const next=space?profile.footMode:profile.rideMode
+  mode=profile.mode=modes.includes(next)&&isGround(next)===space?next:space?'outpost':'multiplayer'
+  change();online();account.save()
+}
+function primary(){return mode==='snipers'?3:profile.primary||0}
 function change(){
+  const space=isGround(mode)
+  doc.body.classList.toggle('onfoot',space)
+  $('rideTab').setAttribute('aria-pressed',!space)
+  $('footTab').setAttribute('aria-pressed',space)
+  profile[space?'footMode':'rideMode']=mode
+  $('play').querySelector('span').textContent=space?'DEPLOY':'ENTER ARENA'
+  $('rotate').querySelector('p').textContent=space?'Move with your left thumb, drag to look with your right and tap an enemy to fire.':'Steer on the left. Tap a rider to shoot or drag the right stick to aim.'
+
   $('mode').querySelector('b').textContent=mode==='ctf'?'Capture flag':names[modes.indexOf(mode)]
   doc.querySelector('.intro p').textContent=modes.indexOf(mode)>3?descriptions[modes.indexOf(mode)]:'Three minutes. First to five KOs wins the round.'
+  if(space){
+    $('stage').querySelector('b').textContent=guns[primary()].name
+    $('sector').textContent='ORBITAL'
+    $('locationTitle').textContent='SPACE WAR'
+    return
+  }
   $('stage').querySelector('b').textContent=gun(profile.weapon).name
   $('locationTitle').textContent=stages[stage].toUpperCase()
   $('sector').textContent='SECTOR 0'+(stage+1)
@@ -105,11 +141,12 @@ function choose(){
   const wrap=$('choices')
   wrap.replaceChildren()
   names.forEach((title,i)=>{
+    if(isGround(mode)!==isGround(modes[i]))return
     const b=doc.createElement('button'),span=doc.createElement('span')
     b.textContent=title;span.textContent=descriptions[i];b.append(span)
     b.setAttribute('aria-pressed',mode===modes[i])
     b.onclick=()=>{
-        if(i>=5){
+        if(i>=5&&!isGround(mode)){
           wrap.replaceChildren()
           const expl=doc.createElement('p');expl.textContent=descriptions[i]+' Pick a preferred side. The arena balances teams automatically.';wrap.append(expl)
           for(const side of [1,2]){
@@ -124,7 +161,7 @@ function choose(){
       change();account.save();modal.close()
     };wrap.append(b)
   })
-  const tip=doc.createElement('p');tip.textContent='Three minutes per match. A round takes 5 solo or 8 team KOs. Eliminate the opposition to win early.'
+  const tip=doc.createElement('p');tip.textContent=isGround(mode)?'Three minutes per deployment. Bring your loadout or choose Snipers only for an Atlas duel.':'Three minutes per match. A round takes 5 solo or 8 team KOs. Eliminate the opposition to win early.'
   wrap.append(tip);panel('choices','Choose mode')
 }
 function panel(section,title){
@@ -205,15 +242,23 @@ function go(offline,options={}){
 }
 function setSticks(){
   $('hud').classList.toggle('dual',navigator.maxTouchPoints>0&&profile.touchScheme!=='swipe')
-  $('riderHint').textContent=profile.touchScheme==='swipe'?'SWIPE LEFT SIDE TO TURN   ·   AIM ON THE RIGHT':'LEFT STICK TO RIDE   ·   RIGHT STICK TO FIRE'
+  $('riderHint').textContent=profile.touchScheme==='swipe'?'SWIPE LEFT SIDE TO TURN   ·   AIM ON THE RIGHT':'LEFT STICK TO STEER   /   TAP A RIDER TO FIRE'
 }
 function startGame(offline,options){
   if(game||!display)return
   closeStudio();display.inLobby?.(false);clearTouch();arenaMap=-1;pace.reset();explicitOffline=offline;setName();motor.start();music.play('battle');lastStatus=0;lastM=null;rankKey='';monitor=0
   $('telemetry').hidden=true
   $('notice').hidden=true;doc.activeElement?.blur()
-  game=new Game({...options,side:profile.warSide||0,name:profile.name,color:profile.color,model:profile.model,kit:profile.kit,weapon:profile.weapon||0,tuning:profile.tuning||0,mode,offline})
+  game=new Game({...options,side:profile.warSide||0,name:profile.name,color:profile.color,model:profile.model,kit:profile.kit,weapon:isGround(mode)?primary():profile.weapon||0,tuning:isGround(mode)?profile.magazines?.[primary()]||0:profile.tuning||0,mode,offline})
   social=new Social({profile,save:account.save,notify});social.attach(game)
+  if(game.ground){
+    motor.hold(true)
+    hudSpace=spaceHUD({motor,profile,award,save:account.save,exit:leave})
+    foot=footControls(game,profile,()=>f,()=>getArt()?.camera,()=>!!game&&!doc.hidden&&!doc.querySelector('dialog[open]'),(id,t)=>{
+      hudSpace.preview(id,t)
+      if(display.renderer&&art)art.kick=1
+    })
+  }
   game.onquick=showQuick
   $('return').hidden=$('fade').hidden=$('pings').hidden=$('radio').hidden=true
   $('hud').classList.remove('teamPlay')
@@ -230,6 +275,7 @@ function startGame(offline,options){
   announce(offline?'PRACTICE':'JOINING GRID',5000)
 }
 function leave(){
+  foot?.close();hudSpace?.close();foot=hudSpace=null
   clearTouch();results.close();intro.close();modal.close();chat.close();social?.destroy();social=null
   try{screen.orientation?.unlock?.()}catch{}
   game?.close();f=null;game=null;motor.stop();music.play('lobby')
@@ -407,8 +453,8 @@ function update(dt,t){
 }
 // Play local feedback as soon as a valid shot goes out. Only the received
 // rays drive impacts, hit markers and scoring.
-function rideInput(kind,value){
-  if(!game?.input(kind,value))return false
+function rideInput(kind,value,slot){
+  if(!game?.input(kind,value,slot))return false
   if((kind==='fire'||kind==='aim')&&f?.me){
     lastTrigger=performance.now()*.001
     display.trigger?.(f.me,kind==='aim'?value:f.me.dir,lastTrigger)
@@ -450,7 +496,8 @@ const needsTurn=()=>navigator.maxTouchPoints>0 && innerWidth<innerHeight && inne
 function settingsLabels(){
   stats()
   $('graphics').textContent='Graphics · '+({Low:'Performance',High:'Detail',Auto:'Auto'}[profile.quality]||'Auto')
-  $('touchMode').textContent=profile.touchScheme==='swipe'?'Controls · Swipes':'Controls · Twin sticks'
+  $('touchMode').textContent=isGround(mode)?'Look speed · '+Math.round((profile.lookSpeed||1)*100)+'%':profile.touchScheme==='swipe'?'Controls · Swipes':profile.touchScheme==='heading'?'Steering · Heading':'Steering · Smooth'
+  $('toggleNames').hidden=isGround(mode)
   $('toggleNames').textContent='Rider labels · '+(profile.hideNames?'Off':'On')
   $('toggleTips').textContent='Touch tips · '+(profile.noTips?'Off':'On')
   $('toggleRadio').textContent='Quick chat · '+(profile.noRadio?'Muted':'On')
@@ -562,6 +609,9 @@ function checkLink(){
 }
 
 function controls(){
+  setupHome()
+  $('rideTab').onclick=()=>toggleStyle(false)
+  $('footTab').onclick=()=>toggleStyle(true)
   music.controls()
   for(const key of ['lobbyMusic','battleMusic'])$(key).onchange=()=>account.save()
   $('daily').onclick=daily
@@ -571,7 +621,11 @@ function controls(){
   $('settings').onclick=pause
   $('lobbyChat').onclick=()=>chat.open()
   $('quick').onclick=quickMenu
-  $('touchMode').onclick=()=>{clearTouch();profile.touchScheme=profile.touchScheme==='swipe'?'dual':'swipe';setSticks();account.save();settingsLabels()}
+  $('touchMode').onclick=()=>{
+    clearTouch()
+    if(isGround(mode))profile.lookSpeed=profile.lookSpeed===1.25 ? .75 : profile.lookSpeed===.75 ? 1 : 1.25
+    else profile.touchScheme=profile.touchScheme==='swipe'?'dual':profile.touchScheme==='heading'?'swipe':'heading'
+    setSticks();account.save();settingsLabels()}
   $('toggleNames').onclick=()=>{profile.hideNames=!profile.hideNames;display.hideNames=profile.hideNames;account.save();settingsLabels()}
   $('toggleTips').onclick=()=>{profile.noTips=!profile.noTips;account.save();settingsLabels()}
   $('toggleInvites').onclick=()=>{profile.noInvites=!profile.noInvites;account.save();settingsLabels()}
@@ -598,7 +652,7 @@ function controls(){
   $('garagePanel').onclose=()=>{garageInfo();doc.body.classList.remove('tuning')}
   $('garageExit').onclick=()=>$('garagePanel').close()
   $('help').onclick=()=>panel('guide','How to play')
-  $('mode').onclick=choose;$('stage').onclick=()=>loadout(profile,account,bg=>{stage=bg;change();garageInfo()},mode==='ranked')
+  $('mode').onclick=choose;$('stage').onclick=()=>isGround(mode)?armory(profile,account.save,mode,change,v=>previewGun=v):loadout(profile,account,bg=>{stage=bg;change();garageInfo()},mode==='ranked')
   $('sound').onclick=$('toggleSound').onclick=()=>{
     if(social?.isAudible?.()){social.silence();if(!profile.muted)sound();notify('Microphone, voice, music and effects muted.');return}
     sound()
@@ -617,7 +671,12 @@ function controls(){
   }
   guardGestures(doc,$('scene'),$('hud'),()=>!!game&&!doc.querySelector('dialog[open]'))
   riding=bindRiding($('scene'),$('fire'),{
-    enabled:()=>!!game&&!!f?.me&&!f.me.dead&&!f.pregame&&!f.result&&!doc.querySelector('dialog[open]'),
+    enabled:()=>!!game&&!game.ground&&!!f?.me&&!f.me.dead&&!f.pregame&&!f.result&&!doc.querySelector('dialog[open]'),
+    analog:()=>profile.touchScheme!=='heading'&&!display.tactical,
+    pick:(x,y)=>{
+      const m=f.me,p=display.pick?.(m,x,y)
+      return p?{dir:bearing(p.x-m.x,p.z-m.z),color:p.color}:null
+    },
     act,swipeAnywhere:()=>profile.touchScheme==='swipe',
     pads:left=>{
       const box=$(left?'moveRest':'aimRest').getBoundingClientRect()
@@ -641,6 +700,7 @@ function controls(){
   doc.addEventListener('keyup',e=>riding.key(e.code,false))
   doc.addEventListener('keydown',e=>{
     if(e.repeat||e.altKey||e.metaKey||e.ctrlKey||doc.querySelector('dialog[open]')||!game)return
+    if(game.ground&&!['KeyF','KeyQ','KeyM','Escape'].includes(e.code))return
     if(riding.key(e.code,true)){e.preventDefault();return}
     const a={ArrowLeft:'left',ArrowRight:'right',Space:'boost',ShiftLeft:'boost',KeyR:'block'}[e.code]
     if(a){e.preventDefault();act(a)}
@@ -673,6 +733,31 @@ let lastPaint=0
 function loop(ms){
   requestAnimationFrame(loop)
   if(doc.hidden||(results.active||f?.pregame?.phase==='vote')&&ms-lastPaint<28)return
+  if(isGround(mode)){
+    if(!game&&ms-lastPaint<33)return
+    const dt=Math.min((ms-prevTime)*.001,.1),t=ms*.001
+    prevTime=lastPaint=ms
+    const a=getArt()
+    if(!game){
+      if(a)a.dock(t,previewGun??primary())
+      else flatSpace(display,null)
+      return
+    }
+    foot.update()
+    f=game.frame(ms)
+    if(game.status==='unavailable'){leave();notify('This match is unavailable. Try another room.');return}
+    if(!f?.me)return
+    paceDisplay(ms)
+    hudSpace.play(f,t,a?.camera)
+    if(a)a.draw(f,dt,t)
+    else flatSpace(display,f)
+    if(t-monitor>.2){
+      $('quick').hidden=!f.online
+      social.update(f);music.voice(social.isAudible());monitor=t
+      if(modal.open)stats()
+    }
+    return
+  }
   if(!game){
     const table=display.table
     const interval=table?.points.size||table?.spin||Math.abs(table?.speed)>.008?15:90
@@ -694,6 +779,7 @@ async function init(){
   await account.ready
   Object.assign(profile,{credits:profile.credits||0,wins:profile.wins||0,kos:profile.kos||0,model:profile.model||0,kit:profile.kit||0,bikes:profile.bikes||[0],kits:profile.kits||[0]})
   profile.xp=profile.xp||0;profile.level=1+Math.floor(profile.xp/100);profile.lastDay=profile.lastDay||0
+  if(![0,1,2,3].includes(profile.primary))profile.primary=0
   mode=modes.includes(profile.mode)?profile.mode:'multiplayer';stage=stages[profile.stage]?profile.stage:0
   input.value=profile.name||rand();profile.name=input.value;updateSound()
   COLORS.forEach((c,i)=>{
@@ -715,7 +801,7 @@ async function init(){
   tint(profile.color);change();garageInfo();controls()
   if(display.table){
     $('viewBike').hidden=false
-    closeStudio=showroomControls(root,()=>display.table,()=>!game&&!doc.querySelector('dialog[open]'))
+    closeStudio=showroomControls(root,()=>display.table,()=>!game&&!isGround(mode)&&!doc.querySelector('dialog[open]'))
   }
   $('play').disabled=$('practice').disabled=false
   checkLink()
